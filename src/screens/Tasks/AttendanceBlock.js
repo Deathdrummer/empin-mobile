@@ -1,10 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Toast from 'react-native-toast-message';
 import { Ionicons } from '@expo/vector-icons';
 import { DialogButton } from '../../components/ui/Dialog';
 import { submitAttendance, useAttendanceOutbox } from '../../services/attendance';
-import { brigadeStatus, confirmBody, driverStatus, personMarks } from '../../utils/attendance';
+import { brigadeStatus, checkedCrew, confirmBody, driverStatus, personMarks } from '../../utils/attendance';
 import { shortName } from '../../utils/tasks';
 import { getUserFacingError } from '../../utils/userFacingError';
 
@@ -17,15 +17,15 @@ export const AttendanceBlock = ({ s, theme, block, taskId, staffId, onChanged })
   const pending = outbox.some((item) => item.kind === 'confirm' && Number(item.taskId) === Number(taskId));
   const brigade = block?.brigade;
   const driver = block?.driver;
-  const confirmable = useMemo(() => (brigade?.crew || []).filter((p) => p.in_crew !== false).map((p) => p.id), [brigade]);
-  const [checked, setChecked] = useState(confirmable);
+  // Снятые подтверждающим: карточка перечитывается и при открытом блоке
+  const [unchecked, setUnchecked] = useState([]);
   const [driverChecked, setDriverChecked] = useState(true);
   const [busy, setBusy] = useState(false);
-  useEffect(() => setChecked(confirmable), [confirmable]);
 
   if (!block) return null;
+  const checked = checkedCrew(block, unchecked);
   const canConfirm = !pending && (brigade?.can_confirm || driver?.can_confirm);
-  const toggle = (id) => setChecked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  const toggle = (id) => setUnchecked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
 
   const confirm = async () => {
     setBusy(true);

@@ -18,7 +18,7 @@ import {
 import { PickerSheet } from './PickerSheet';
 import { ExecutorPickerSheet, ForeignObjectDialog, ObjectPickerSheet, objectSubtitle } from './pickers';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
-import { checkPercent, percentText } from '../../utils/reports';
+import { checkPercent, percentText, readinessChanged, withFreshReadiness } from '../../utils/reports';
 
 /** Создание и изменение задания (п. 6.4) */
 export default function TaskFormScreen({ navigation, route }) {
@@ -38,6 +38,8 @@ export default function TaskFormScreen({ navigation, route }) {
   const [error, setError] = useState(null);
   // Подтверждение изменения задания с отчётом и готовность объектов при смене объекта (П-ЗД-27, П-ЗД-29, П-ФК-42)
   const [confirm, setConfirm] = useState(null);
+  // Готовность прежнего объекта в этом окне; после отказа «Готовность уже изменена» — перечитанная
+  const [oldReadiness, setOldReadiness] = useState(original?.object?.readiness ?? null);
 
   const [fleet, setFleet] = useState(null);
   const [plan, setPlan] = useState(null);
@@ -167,7 +169,7 @@ export default function TaskFormScreen({ navigation, route }) {
         setConfirm({
           notes,
           readiness: objectChanged ? {
-            old: { object: original.object, shown: original.object?.readiness ?? null, percent: percentText(original.object?.readiness ?? null) },
+            old: { object: original.object, shown: oldReadiness, percent: percentText(oldReadiness) },
             new: { object: form.object, shown: form.object?.readiness ?? null, percent: percentText(form.object?.readiness ?? null) },
           } : null,
         });
@@ -207,6 +209,15 @@ export default function TaskFormScreen({ navigation, route }) {
         text2: isOfflineError(e) ? 'Нет связи' : getUserFacingError(e, 'Попробуйте ещё раз.'),
         position: 'top',
       });
+      // Готовность объекта успели изменить: в следующем окне — текущая готовность обоих объектов (П-ЗД-29)
+      if (original && readinessChanged(e)) {
+        const [card, objects] = await Promise.all([
+          productionAPI.task(original.id).catch(() => null),
+          productionAPI.objects({ q: form.object?.number }).catch(() => null),
+        ]);
+        if (card?.task?.object) setOldReadiness(card.task.object.readiness ?? null);
+        if (objects) setForm((current) => ({ ...current, object: withFreshReadiness(current.object, objects.items) }));
+      }
     } finally {
       setSaving(false);
     }

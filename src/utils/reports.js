@@ -133,6 +133,22 @@ export const decisionButtons = ({ report, mode, abilities = {}, rows, context })
   return { save: false, approve: false, submit: false, reject: false };
 };
 
+/**
+ * Тихое обновление экрана отчёта (права или состав бригад изменились в ERP, П-ПР-24): режим и редакция те же —
+ * введённое остаётся, обновляются права и сведения; иначе поля заново из отчёта (согласующий не согласует
+ * редакцию, которой не видел)
+ */
+export const keepsReportInput = (prev, next) => !!prev
+  && reportMode(prev.report, prev.abilities) === reportMode(next.report, next.abilities)
+  && (prev.report?.revision ?? null) === (next.report?.revision ?? null);
+
+/**
+ * Тихий ответ старше показанного: запрос ушёл до сохранения или согласования, а пришёл после их ответа — не применять,
+ * иначе на экран вернулась бы прежняя редакция
+ */
+export const staleReportReply = (prev, next) => !!prev?.report && !!next?.report
+  && (next.report.revision ?? 0) < (prev.report.revision ?? 0);
+
 /** Тело запроса: позиции и проценты из полей */
 export const reportBody = (rows, form) => ({
   text: form.text?.trim() ? form.text : null,
@@ -202,6 +218,24 @@ export const reportPeople = (report) => {
   if (report.decided_by && report.status === 'rejected') lines.push(`Отклонил: ${shortName(report.decided_by.name)}${at(report.decided_at)}`);
   if (report.edited_by) lines.push(`Изменено: ${shortName(report.edited_by.name)}${at(report.edited_at)}`);
   return lines;
+};
+
+/** Фото в отчёте — не больше 30, как на сервере (report-rules.ts, MAX_REPORT_PHOTOS) */
+export const MAX_REPORT_PHOTOS = 30;
+
+/** Сколько фото ещё можно добавить: принятые сервером и ждущие в очереди считаются вместе */
+export const photosLeft = (report, pending) => Math.max(
+  0,
+  MAX_REPORT_PHOTOS - (report?.photos?.length || 0) - (pending || []).filter((item) => item.kind === 'photo').length,
+);
+
+/** Отказ «Готовность уже изменена»: показанное значение устарело — перечитать и показать текущее */
+export const readinessChanged = (error) => error?.response?.data?.reason === 'readiness_changed';
+
+/** Объект с текущей готовностью из перечитанного списка объектов; нет в списке — как был */
+export const withFreshReadiness = (object, items) => {
+  const fresh = (items || []).find((item) => Number(item.id) === Number(object?.id));
+  return fresh ? { ...object, readiness: fresh.readiness ?? null } : object;
 };
 
 /** Процент для шкалы: «30 %», предварительный — с пометкой (П-ФК-30) */
@@ -278,21 +312,36 @@ export const outboxFailure = (status, offline) => {
 /** Пауза до следующей попытки: после сбоев сервера подряд — вдвое дольше каждый раз, не больше 10 минут */
 export const retryDelay = (serverFailures, base) => Math.min(base * 2 ** serverFailures, 600000);
 
-/** Элемент очереди не принят: остаётся с причиной и больше сам не отправляется */
-export const markRefused = (queue, uuid, error) => queue.map((entry) => (entry.uuid === uuid ? { ...entry, failed: error } : entry));
+/**
+ * С отметкой «внесено без связи» (отказ по ней — уведомление автору, П-ФК-44) уходит только то, что ждало связи:
+ * изменение отчёта попадает в очередь лишь без связи, фото — по отметке в элементе очереди
+ */
+export const sentOffline = (item) => item.kind === 'save' || !!item.offline;
+
+/** Нет связи: всё, что ждёт отправки, внесено без связи. Нечего менять — та же очередь */
+export const markOffline = (queue) => (queue.some((entry) => !entry.failed && !entry.offline)
+  ? queue.map((entry) => (entry.failed || entry.offline ? entry : { ...entry, offline: true }))
+  : queue);
+
+/** Элемент очереди не принят: остаётся с причиной (текст и код отказа сервера) и больше сам не отправляется */
+export const markRefused = (queue, uuid, error, reason = null) => queue.map((entry) => (
+  entry.uuid === uuid ? { ...entry, failed: error, failedReason: reason } : entry
+));
 
 /**
- * Отчёт задания сохранён на сервере: непринятый прежний текст убирается, непринятые фото снова в отправку.
+ * Отчёт задания сохранён на сервере: непринятый прежний текст убирается; фото, не принятые потому, что отчёта ещё
+ * не было (not_found), снова в отправку. Отказ по пределу фото или по праву остаётся с причиной, пока фото не удалят.
  * Нечего менять — та же очередь (без лишней записи на устройство).
  */
 export const settleRefusedQueue = (queue, staffId, taskId) => {
-  const mine = (entry) => Number(entry.staffId) === Number(staffId) && Number(entry.taskId) === Number(taskId);
-  if (!queue.some((entry) => mine(entry) && entry.failed)) return queue;
+  const settled = (entry) => Number(entry.staffId) === Number(staffId) && Number(entry.taskId) === Number(taskId)
+    && entry.failed && (entry.kind === 'save' || entry.failedReason === 'not_found' || entry.failedReason === 'report_locked');
+  if (!queue.some(settled)) return queue;
   return queue
-    .filter((entry) => !(mine(entry) && entry.failed && entry.kind === 'save'))
+    .filter((entry) => !(settled(entry) && entry.kind === 'save'))
     .map((entry) => {
-      if (!(mine(entry) && entry.failed)) return entry;
-      const { failed, ...rest } = entry;
+      if (!settled(entry)) return entry;
+      const { failed, failedReason, ...rest } = entry;
       return rest;
     });
 };

@@ -4,7 +4,7 @@ import Toast from 'react-native-toast-message';
 import { Ionicons } from '@expo/vector-icons';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import { reportsAPI } from '../../services/reports';
-import { checkPercent, percentText, reportPeople, reportStatusTitle, scaleText } from '../../utils/reports';
+import { checkPercent, percentText, readinessChanged, reportPeople, reportStatusTitle, scaleText } from '../../utils/reports';
 import { formatQuantity, formatReadiness, isOfflineError } from '../../utils/tasks';
 import { getUserFacingError } from '../../utils/userFacingError';
 
@@ -12,7 +12,9 @@ import { getUserFacingError } from '../../utils/userFacingError';
  * Отчёт и шкалы в карточке задания (п. 8.4): статус отчёта с переходом в него; процент задания и выполнение позиций;
  * готовность объекта с историей и прямым изменением по праву 15 (только при связи, с причиной)
  */
-export const TaskReportSection = ({ s, theme, task, report, progress, online, canCreate, onOpenReport, onOpenHistory, onReadinessChanged }) => {
+export const TaskReportSection = ({
+  s, theme, task, report, progress, online, canCreate, onOpenReport, onOpenHistory, onReadinessChanged, onReload,
+}) => {
   const [editing, setEditing] = useState(null);
   const [busy, setBusy] = useState(false);
   // Нет отчёта — открыть, чтобы создать, может только владелец права «Заявлять отчёт» (П-ФК-10)
@@ -37,6 +39,11 @@ export const TaskReportSection = ({ s, theme, task, report, progress, online, ca
       Toast.show({ type: 'success', text1: 'Готовность изменена', position: 'top' });
     } catch (error) {
       Toast.show({ type: 'error', text1: 'Готовность не изменена', text2: isOfflineError(error) ? 'Нет связи' : getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
+      // Готовность успели изменить: карточка перечитывается, окно остаётся — с текущей готовностью и введённой причиной
+      if (readinessChanged(error)) {
+        const data = await onReload();
+        if (data?.progress) setEditing((e) => (e ? { ...e, percent: percentText(data.progress.readiness ?? null) } : e));
+      }
     } finally {
       setBusy(false);
     }

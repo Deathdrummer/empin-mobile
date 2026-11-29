@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
@@ -12,15 +12,16 @@ import { CachedImage } from '../../components/ui/CachedImage';
 import { AttachmentSheet } from '../../components/chat/AttachmentSheet';
 import { ViewerHeader } from '../../components/chat/ViewerHeader';
 import { PickerSheet } from '../Tasks/PickerSheet';
-import { emitTasksChanged, useProductionMe, useToday } from '../../services/production';
+import { emitTasksChanged, subscribeAccessChanged, useProductionMe, useToday } from '../../services/production';
 import { prepareMediaForUpload } from '../../services/mediaPrepare';
 import {
   cachedReport, cancelPhoto, loadWorkTypes, queuePhoto, reportClientUuid, reportsAPI, saveReportScreen, submitReport,
   subscribeReportResult, usePendingReports,
 } from '../../services/reports';
 import {
-  checkRow, decisionButtons, describeReportEntry, percentText, reportBody, reportMode, reportPeople, reportStatusTitle,
-  rowPlanText, rowsFrom, rowWarning, scaleText, validateReport, workSections,
+  checkRow, decisionButtons, describeReportEntry, keepsReportInput, MAX_REPORT_PHOTOS, percentText, photosLeft, reportBody,
+  reportMode, reportPeople, reportStatusTitle, rowPlanText, rowsFrom, rowWarning, scaleText, staleReportReply, validateReport,
+  workSections,
 } from '../../utils/reports';
 import { dayLabelWithDate, executorTitle, formatQuantity, formatReadiness, formatStamp, isOfflineError, shortName, vehicleTitle } from '../../utils/tasks';
 import { resolveMediaUri } from '../../utils/mediaUri';
@@ -56,6 +57,8 @@ export default function ReportScreen({ navigation, route }) {
   const [rejecting, setRejecting] = useState(null);
   const [applyAsk, setApplyAsk] = useState(false);
   const [viewer, setViewer] = useState(null);
+  const dataRef = useRef(null);
+  dataRef.current = data;
 
   const report = data?.report || null;
   const context = data?.context || {};
@@ -91,18 +94,24 @@ export default function ReportScreen({ navigation, route }) {
     setEditing(false);
   }, [fill]);
 
-  const load = useCallback(async () => {
+  // quiet — права изменились в ERP: введённое не сбрасывается, без связи остаётся показанное
+  const load = useCallback(async (quiet = false) => {
     try {
       const next = await reportsAPI.show(taskId);
-      apply(next, pendingSave);
+      if (quiet && staleReportReply(dataRef.current, next)) return;
+      if (quiet && keepsReportInput(dataRef.current, next)) setData(next);
+      else apply(next, pendingSave);
       setState('ready');
       if (staffId) saveReportScreen(staffId, taskId, next);
     } catch (error) {
-      const saved = staffId ? await cachedReport(staffId, taskId) : null;
       if (error?.response?.status === 404) {
+        // Задание удалено или доступа больше нет — отчёт с экрана убирается
+        setData(null);
         setState('gone');
         return;
       }
+      if (quiet) return;
+      const saved = staffId ? await cachedReport(staffId, taskId) : null;
       if (saved) apply(saved, pendingSave);
       setState(saved ? 'offline' : 'failed');
     }
@@ -110,6 +119,8 @@ export default function ReportScreen({ navigation, route }) {
   }, [taskId, staffId, apply]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  // Права или состав бригад изменились в ERP — действия по новым правам сразу (П-ПР-24)
+  useEffect(() => subscribeAccessChanged(() => { load(true); }), [load]);
   useEffect(() => { loadWorkTypes().then(setCatalog); }, []);
   // Очередь отправила своё — показать ответ сервера
   useEffect(() => subscribeReportResult((item, result, error) => {
@@ -216,7 +227,15 @@ export default function ReportScreen({ navigation, route }) {
   const canPhotos = !offline && (mode === 'create' || mode === 'edit' || mode === 'approve' || (mode === 'correct' && editing))
     || (offline && (mode === 'create' || mode === 'edit'));
 
-  const addPhotos = async (assets) => {
+  // Не больше 30 фото в отчёте, как на сервере: принятые и ждущие отправки вместе
+  const photoLimit = () => Toast.show({ type: 'error', text1: `В отчёте не больше ${MAX_REPORT_PHOTOS} фото`, position: 'top' });
+  const openAttach = () => (photosLeft(report, pendingPhotos) ? setAttach(true) : photoLimit());
+
+  const addPhotos = async (picked) => {
+    const left = photosLeft(report, pendingPhotos);
+    if (picked.length > left) photoLimit();
+    const assets = picked.slice(0, left);
+    if (!assets.length) return;
     try {
       // Отчёта на сервере ещё нет — сначала черновик, фото прикрепляется к нему (без связи — по порядку в очереди)
       if (!report && !pendingSave) {
@@ -394,7 +413,7 @@ export default function ReportScreen({ navigation, route }) {
             </Pressable>
           ))}
           {canPhotos ? (
-            <Pressable style={[s.photo, s.photoAdd]} onPress={() => setAttach(true)} accessibilityLabel="Добавить фото">
+            <Pressable style={[s.photo, s.photoAdd]} onPress={openAttach} accessibilityLabel="Добавить фото">
               <Ionicons name="camera" size={26} color={theme.accentText} />
             </Pressable>
           ) : null}

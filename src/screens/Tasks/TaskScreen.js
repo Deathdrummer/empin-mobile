@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import Toast from 'react-native-toast-message';
@@ -7,8 +7,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../theme';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import {
-  cachedTask, emitTasksChanged, forgetTask, productionAPI, saveTask, setCopiedTask, useProductionMe, useToday,
+  cachedTask, emitTasksChanged, forgetTask, productionAPI, saveTask, setCopiedTask, subscribeAccessChanged, useProductionMe, useToday,
 } from '../../services/production';
+import { serverNow } from '../../services/attendance';
+import { confirmRefreshDelay } from '../../utils/attendance';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
   describeHistoryEntry, executorSubtitle, executorTitle, formatDay, formatDayShort, formatQuantity, formatReadiness, formatStamp,
@@ -53,26 +55,42 @@ export default function TaskScreen({ navigation, route }) {
     setDeleteChoice(data.delete_choice ?? null);
   }, []);
 
+  /** Перечитать карточку; ответ сервера — тому, кому нужны свежие данные (окно готовности) */
   const load = useCallback(async () => {
     try {
       const data = await productionAPI.task(taskId);
       apply(data);
       setState('ready');
       saveTask(taskId, data);
+      return data;
     } catch (error) {
       if (error?.response?.status === 404) {
         forgetTask(taskId);
         setState('gone');
-        return;
+        return null;
       }
       const saved = await cachedTask(taskId);
       if (saved) apply(saved);
       setState(saved || preview ? 'offline' : 'failed');
+      return null;
     }
   }, [taskId, apply, preview]);
 
-  // Возврат из формы — задание могло измениться
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  // Возврат из формы — задание могло измениться; из фона — тоже
+  useFocusEffect(useCallback(() => {
+    load();
+    const subscription = AppState.addEventListener('change', (next) => { if (next === 'active') load(); });
+    return () => subscription.remove();
+  }, [load]));
+  // Права или состав бригад изменились в ERP — карточка по новым правам сразу (П-ПР-24)
+  useEffect(() => subscribeAccessChanged(() => { load(); }), [load]);
+  // «Подтвердить с 10:00»: в 10:00 по серверному времени карточка перечитывается и кнопка становится активной
+  useEffect(() => {
+    const delay = confirmRefreshDelay(attendance?.confirm_from, me?.time?.now, serverNow().getTime());
+    if (delay === null) return undefined;
+    const timer = setTimeout(load, delay);
+    return () => clearTimeout(timer);
+  }, [attendance, me?.time?.now, load]);
 
   const offline = state === 'offline';
   const abilities = task?.abilities || {};
@@ -298,6 +316,7 @@ export default function TaskScreen({ navigation, route }) {
           onOpenReport={() => navigation.navigate('Report', { task })}
           onOpenHistory={() => navigation.navigate('ObjectHistory', { task })}
           onReadinessChanged={(value) => { setProgress((p) => ({ ...p, readiness: value })); emitTasksChanged([task.date]); }}
+          onReload={load}
         />
 
         {invites !== null ? (

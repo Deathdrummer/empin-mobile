@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Directory, File, Paths } from 'expo-file-system';
 import api from './api';
-import { markRefused, outboxFailure, retryDelay, settleRefusedQueue } from '../utils/reports';
+import { markOffline, markRefused, outboxFailure, retryDelay, sentOffline, settleRefusedQueue } from '../utils/reports';
 import { emitTasksChanged } from './production';
 import { getUserFacingError } from '../utils/userFacingError';
 import { isOfflineError } from '../utils/tasks';
@@ -136,7 +136,8 @@ const dropFile = (uri) => {
   }
 };
 
-const send = (item, offline) => {
+const send = (item) => {
+  const offline = sentOffline(item);
   if (item.kind === 'save') return reportsAPI.save(item.taskId, { ...item.body, client_uuid: item.clientUuid, offline });
   return reportsAPI.addPhoto(item.taskId, item.file, { client_uuid: item.uuid, offline });
 };
@@ -156,16 +157,16 @@ const finish = (item, data, error = null) => {
 
 /**
  * Сервер не принял данные, внесённые без связи (П-ФК-44, п. 9.1, правила 3–4): заполненное остаётся на устройстве —
- * в очереди с причиной, без повторной отправки; открывается в отчёте и уходит заново после сохранения отчёта
+ * в очереди с причиной, без повторной отправки; открывается в отчёте, фото без отчёта уходит заново после его сохранения
  */
-const refuse = (item, error) => {
-  queue = markRefused(queue, item.uuid, error);
+const refuse = (item, error, reason) => {
+  queue = markRefused(queue, item.uuid, error, reason);
   persist();
   notify();
   resultListeners.forEach((listener) => listener(item, null, error));
 };
 
-/** Отчёт задания сохранён на сервере: прежний непринятый текст больше не нужен, непринятые фото — отправить снова */
+/** Отчёт задания сохранён на сервере: прежний непринятый текст больше не нужен, фото без отчёта — отправить снова */
 const settleRefused = (staffId, taskId) => {
   const next = settleRefusedQueue(queue || [], staffId, taskId);
   if (next === queue) return;
@@ -188,16 +189,25 @@ export const flushReports = async () => {
       // Фото — после изменения отчёта того же задания: без отчёта его некуда прикрепить
       if (item.failed || postponed.has(key)) continue;
       try {
-        finish(item, await send(item, true));
+        finish(item, await send(item));
       } catch (error) {
-        const action = outboxFailure(error?.response?.status, isOfflineError(error));
-        if (action === 'stop') break;
+        const offline = isOfflineError(error);
+        const action = outboxFailure(error?.response?.status, offline);
+        if (action === 'stop') {
+          // Ждёт связи — уйдёт с отметкой «без связи» (первая попытка фото при связи — без неё)
+          const next = offline ? markOffline(queue) : queue;
+          if (next !== queue) {
+            queue = next;
+            persist();
+          }
+          break;
+        }
         if (action === 'skip') {
           postponed.add(key);
           serverFailed = true;
           continue;
         }
-        refuse(item, getUserFacingError(error, 'Не принято'));
+        refuse(item, getUserFacingError(error, 'Не принято'), error?.response?.data?.reason);
       }
     }
   } finally {

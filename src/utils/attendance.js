@@ -25,17 +25,37 @@ export const dayState = (state, today) => {
 /** День действия в очереди: запомнен при нажатии; у записей без него — дата нажатия по часам телефона */
 export const outboxDay = (item) => item?.date || (item?.pressedAt ? toDateKey(new Date(item.pressedAt)) : null);
 
+/** Смещение пояса организации в минутах из серверного «сейчас» («…+03:00»); нет — null */
+const offsetMinutes = (serverNowIso) => {
+  const match = /([+-])(\d{2}):?(\d{2})$/.exec(serverNowIso || '');
+  return match ? (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) : null;
+};
+
 /** Минуты от начала суток по времени организации; смещение пояса берётся из серверного «сейчас» («…+03:00») */
 export const orgMinutes = (serverNowIso, nowMs) => {
-  const match = /([+-])(\d{2}):?(\d{2})$/.exec(serverNowIso || '');
-  const offset = match ? (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) : 0;
-  const local = new Date(nowMs + offset * 60000);
+  const local = new Date(nowMs + (offsetMinutes(serverNowIso) ?? 0) * 60000);
   return local.getUTCHours() * 60 + local.getUTCMinutes();
 };
 
 const minutesOf = (hhmm) => {
   const [h, m] = String(hhmm || '00:00').split(':').map(Number);
   return h * 60 + m;
+};
+
+const DAY_MS = 24 * 60 * 60000;
+const CONFIRM_RECHECK_MS = 30000;
+
+/**
+ * Через сколько мс перечитать блок «Выход», чтобы «Подтвердить с 10:00» стала активной сама (П-СМ-10): в confirmFrom
+ * по времени организации; по часам уже наступило, а сервер ещё не открыл — через 30 с. null — ждать нечего
+ * или пояс организации неизвестен
+ */
+export const confirmRefreshDelay = (confirmFrom, serverNowIso, nowMs) => {
+  const offset = offsetMinutes(serverNowIso);
+  if (!confirmFrom || offset === null) return null;
+  const passed = (((nowMs + offset * 60000) % DAY_MS) + DAY_MS) % DAY_MS;
+  const left = minutesOf(confirmFrom) * 60000 - passed;
+  return left > 0 ? left : CONFIRM_RECHECK_MS;
 };
 
 /** Окно отметки 05:00–10:00 сейчас открыто (10:00 — уже нет) */
@@ -94,6 +114,14 @@ export const personMarks = (person) => [
   person?.offline ? 'без связи' : null,
   person?.time_unverified ? 'время не проверено' : null,
 ].filter(Boolean);
+
+/**
+ * Отмеченные к подтверждению: видимый состав без снятых подтверждающим. Перечитанный блок (из фона, в 10:00, при
+ * смене прав) снятых не возвращает; отметившийся позже — отмечен
+ */
+export const checkedCrew = (block, unchecked) => (block?.brigade?.crew || [])
+  .filter((person) => person.in_crew !== false && !unchecked.includes(person.id))
+  .map((person) => person.id);
 
 /**
  * Тело подтверждения: отмеченные в составе (снять можно, добавить нельзя) и список, который был на экране, —
