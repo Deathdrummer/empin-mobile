@@ -43,6 +43,7 @@ import { plainText } from '../../utils/richText';
 import { appendSearchPage, firstSearchPage, searchCursor } from '../../utils/chatSearch';
 import { isReadByOthers, readersOf } from '../../utils/readReceipts';
 import { nextReactions } from '../../utils/reactions';
+import { canChangeMessage, finishesEdit, removeInParts } from '../../utils/chatEdit';
 import { useTheme, withAlpha } from '../../theme';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
@@ -241,6 +242,11 @@ export default function ChatScreen({ navigation, route }) {
   // Открыто окно истории вокруг найденного сообщения: свежие сообщения ниже ещё не загружены
   const detachedRef = useRef(false);
   const textRef = useRef('');
+  // Текст поля как есть, в том числе при правке (в textRef при правке пусто): после ответа на правку — изменили ли его
+  const composerTextRef = useRef('');
+  composerTextRef.current = text;
+  // Правка ушла на сервер: повторное нажатие «Отправить» не шлёт её второй раз
+  const savingEditRef = useRef(false);
   const pendingJumpRef = useRef(null);
   // Удалённые на этом экране (у меня или у всех)
   const goneIdsRef = useRef(new Set());
@@ -689,15 +695,22 @@ export default function ChatScreen({ navigation, route }) {
 
     if (editing) {
       const trimmed = messageText.trim();
-      if (!trimmed) return;
+      if (!trimmed || savingEditRef.current) return;
       const target = editing;
-      setEditing(null);
-      setText('');
+      savingEditRef.current = true;
       try {
         const saved = await messengerAPI.updateMessage(target.id, trimmed, chatId);
         setMessages((current) => mergeMessages(current, [saved]));
+        // Поле очищается после ответа: при отказе набранный текст остаётся. Пока шёл запрос, текст могли поправить —
+        // тогда правка продолжается; правку могли отменить и начать другое — его не трогаем
+        if (finishesEdit(composerTextRef.current, messageText)) {
+          setEditing((current) => (current === target ? null : current));
+          setText((current) => (current === messageText ? '' : current));
+        }
       } catch (error) {
         Toast.show({ type: 'error', text1: 'Не удалось изменить', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
+      } finally {
+        savingEditRef.current = false;
       }
       return;
     }
@@ -810,42 +823,29 @@ export default function ChatScreen({ navigation, route }) {
   }, [burst]);
 
   // Удаление, как в Telegram: «у меня» — любое сообщение (у остальных останется),
-  // «у всех» — только свои и при праве удалять. Возвращает сообщения, которые удалить не удалось.
-  const removeForEveryone = useCallback(async (targets) => {
-    const failed = [];
-    for (const message of targets) {
-      try {
-        await messengerAPI.removeMessage(message.id, chatId);
-      } catch (error) {
-        failed.push(message);
-      }
-    }
-    return failed;
-  }, [chatId]);
+  // «у всех» — только свои и при праве удалять. Возвращает сообщения, которые удалить не удалось, и ошибку сервера.
+  const removeForEveryone = useCallback((targets) => removeInParts(
+    targets.map((message) => [message]),
+    ([message]) => messengerAPI.removeMessage(message.id, chatId),
+  ), [chatId]);
 
-  const hideForMe = useCallback(async (targets) => {
-    const failed = [];
-    for (let start = 0; start < targets.length; start += HIDE_BATCH) {
-      const batch = targets.slice(start, start + HIDE_BATCH);
-      try {
-        await messengerAPI.hideMessages(chatId, batch.map((message) => message.id));
-      } catch (error) {
-        failed.push(...batch);
-      }
-    }
-    return failed;
+  const hideForMe = useCallback((targets) => {
+    const batches = [];
+    for (let start = 0; start < targets.length; start += HIDE_BATCH) batches.push(targets.slice(start, start + HIDE_BATCH));
+    return removeInParts(batches, (batch) => messengerAPI.hideMessages(chatId, batch.map((message) => message.id)));
   }, [chatId]);
 
   const confirmDelete = useCallback((targets, onConfirm) => {
     const count = targets.length;
     if (!count) return;
     const several = count > 1;
-    const forEveryone = can('mobile-app-can-delete-comment:site') && targets.every((message) => isMine(message));
+    const deleteAllowed = can('mobile-app-can-delete-comment:site');
+    const forEveryone = targets.every((message) => canChangeMessage(message, isMine(message), deleteAllowed));
 
     const run = (remove) => async () => {
       onConfirm?.();
       dropMessages(targets.map((message) => message.id));
-      const failed = await remove(targets);
+      const { failed, error } = await remove(targets);
       if (failed.length) {
         failed.forEach((message) => goneIdsRef.current.delete(Number(message.id)));
         setMessages((current) => mergeMessages(current, failed));
@@ -853,7 +853,8 @@ export default function ChatScreen({ navigation, route }) {
         Toast.show({
           type: 'error',
           text1: several ? `Не удалось удалить: ${failed.length}` : 'Не удалось удалить',
-          text2: 'Попробуйте ещё раз.',
+          // Причина отказа сервера, например прошёл срок «Менять свои сообщения»
+          text2: getUserFacingError(error, 'Попробуйте ещё раз.'),
           position: 'top',
         });
       }
@@ -938,7 +939,8 @@ export default function ChatScreen({ navigation, route }) {
         onPress: () => closeMenuThen(() => shareMessages([actionMessage])),
       });
     }
-    if (mine && hasText && serverMessage && actionMessage.type !== 'poll' && can('mobile-app-can-edit-comment:site')) {
+    if (hasText && serverMessage && actionMessage.type !== 'poll'
+      && canChangeMessage(actionMessage, mine, can('mobile-app-can-edit-comment:site'))) {
       list.push({
         key: 'edit',
         label: 'Изменить',
