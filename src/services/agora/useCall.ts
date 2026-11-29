@@ -28,6 +28,7 @@ import { connectAudio } from './audioConnection';
 import { recordCallDiagnostic } from '../callDiagnostics';
 import { CALL_CAUSES as C } from '../callDiagnosticFormat';
 import { participantFromCaller } from '../incomingCallEvents';
+import { cancelLateCall, newerAttemptCall } from '../callLateInitiate';
 
 interface UseCallReturn extends CallState {
   initiateCall: (calleeId: number, calleeName: string, calleeAvatar?: string) => Promise<void>;
@@ -132,6 +133,8 @@ export const useCall = ({ onHoldChange }: UseCallOptions = {}): UseCallReturn =>
   // Номер попытки звонка. Отмена, отказ или сброс увеличивают его: ответ сервера на устаревшую
   // попытку (нажали «Отменить», пока шёл запрос) не должен «воскрешать» звонок
   const attemptRef = useRef(0);
+  // Звонок последнего запроса initiate (call_id или null): с ним сверяется опоздавший ответ прежнего
+  const initiateCallIdRef = useRef<{ calleeId: string; callId: Promise<string | null> } | null>(null);
   // Исходящий ждёт ответа: звучат гудки
   const ringbackRef = useRef(false);
 
@@ -453,12 +456,21 @@ export const useCall = ({ onHoldChange }: UseCallOptions = {}): UseCallReturn =>
         callIdRef.current = null;
         setState((prev) => ({ ...prev, status: 'initiating' }));
 
-        const response = await messengerAPI.initiateCall(calleeId);
+        const request = messengerAPI.initiateCall(calleeId);
+        const own = {
+          calleeId: String(calleeId),
+          callId: request.then((data) => (data?.call_id ? String(data.call_id) : null), () => null),
+        };
+        initiateCallIdRef.current = own;
+        const response = await request;
 
         if (attempt !== attemptRef.current) {
-          // Пока создавался звонок, его уже отменили: у собеседника он не должен звонить
+          // Пока создавался звонок, его уже отменили: у собеседника он не должен звонить. Но повторному
+          // вызову того же собеседника за 30 с сервер отдаёт тот же звонок — если он достался более новой попытке,
+          // не отменяем
           if (response?.call_id) {
-            notifyServer('Отмена звонка', () => messengerAPI.endCall(String(response.call_id), C.lateInitiate));
+            cancelLateCall(String(response.call_id), newerAttemptCall(initiateCallIdRef.current, own), (callId: string) => (
+              notifyServer('Отмена звонка', () => messengerAPI.endCall(callId, C.lateInitiate))));
           }
           return;
         }
