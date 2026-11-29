@@ -12,7 +12,10 @@ import { recordCallDiagnostic } from '../services/callDiagnostics';
 import { CALL_CAUSES as C } from '../services/callDiagnosticFormat';
 import EmpinCallService from '../../modules/empin-call-service';
 import { subscribeToCalls, unsubscribeFromCalls } from '../services/pusher';
-import { presentMessagePush } from '../services/messagePush';
+import { presentMessagePush, presentProductionPush } from '../services/messagePush';
+import { isProductionNotice } from '../services/productionPush';
+import { loadNotifications } from '../services/production';
+import { loadDueReports } from '../services/reports';
 import {
   endIosSystemCall,
   reportIosOutgoingConnected,
@@ -30,6 +33,15 @@ const RESUME_FALLBACK_MS = 1500;
 /** Собеседнику — «на удержании». Старый сервер (нет /hold) — удержание только у нас */
 const notifyHold = (callId, onHold) => {
   messengerAPI.holdCall(callId, onHold).catch(() => {});
+};
+
+/** Push «Производства» при открытом приложении: плашки плана-графика (уведомления, «Нет отчёта») — сразу, п. 9.3 */
+const reloadProductionNotices = async () => {
+  loadNotifications().catch(() => {});
+  try {
+    const staffId = JSON.parse((await AsyncStorage.getItem('user')) || 'null')?.staff_id;
+    if (staffId) loadDueReports(staffId).catch(() => {});
+  } catch {}
 };
 
 const createNoopIncomingCallModule = () => ({
@@ -798,9 +810,22 @@ export const CallProvider = ({ children, isLoggedIn }) => {
           presentMessagePush(raw, data).catch(() => {});
           return;
         }
+        // «Производство»: Firebase при открытом приложении сам не показывает — уведомление и плашки сразу
+        if (isProductionNotice(data) && isLoggedInRef.current) {
+          presentProductionPush(remoteMessage, data).catch(() => {});
+          reloadProductionNotices();
+          return;
+        }
         handlePushNotificationRef.current?.({
           request: { content: { data } },
         });
+      });
+    }
+
+    // iPhone: push «Производства» при открытом приложении показывает система — плашки перечитываем сразу
+    if (Platform.OS === 'ios') {
+      notifListenerRef.current = Notifications.addNotificationReceivedListener((notification) => {
+        if (isProductionNotice(notification?.request?.content?.data) && isLoggedInRef.current) reloadProductionNotices();
       });
     }
 
@@ -811,6 +836,7 @@ export const CallProvider = ({ children, isLoggedIn }) => {
 
     return () => {
       unsubscribeFirebase();
+      notifListenerRef.current?.remove();
       notifResponseListenerRef.current?.remove();
     };
   }, []);

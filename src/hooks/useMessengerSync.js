@@ -8,15 +8,28 @@ import { ensureMessageCategory } from '../services/messagePush';
 import { getActiveChatId, setTotalUnread, subscribeMessengerEvents } from '../services/messengerStore';
 import { isMessageAction } from '../utils/notificationActions';
 import { navigationRef } from '../services/navigationRef';
+import { isProductionNotice, productionNoticeTarget, taskOpenAction } from '../services/productionPush';
 import { setOpenChatsOnStart } from '../services/startScreen';
 
 const PRESENCE_INTERVAL_MS = 60000;
+
+/** Нажатие на уведомление «Производства»: задание или план-график, как плашка на плане-графике */
+const openProductionNotice = (data) => {
+  const target = productionNoticeTarget(data);
+  if (target?.screen === 'Task') {
+    const action = taskOpenAction(navigationRef.getCurrentRoute(), target.params.taskId);
+    navigationRef.dispatch(StackActions[action]('Task', target.params));
+  }
+  // План-график — вкладка главного экрана: экраны, открытые поверх него, закрываются
+  else if (target) navigationRef.dispatch(StackActions.popTo('MainTabs', { screen: 'Timesheet' }));
+};
 
 /**
  * Мессенджер вне экранов чата:
  * - число непрочитанных (значок на вкладке и иконке) — после входа, при возврате в приложение и при новых сообщениях;
  * - «в сети»: пока приложение открыто, раз в минуту отмечаемся на сервере;
- * - нажатие на уведомление о сообщении открывает нужный чат (в том числе при запуске приложения из уведомления).
+ * - нажатие на уведомление о сообщении открывает нужный чат (в том числе при запуске приложения из уведомления),
+ *   на уведомление «Производства» — задание или план-график.
  */
 export const useMessengerSync = (isLoggedIn) => {
   const pendingOpenRef = useRef(null);
@@ -84,6 +97,12 @@ export const useMessengerSync = (isLoggedIn) => {
   useEffect(() => {
     if (!isLoggedIn) return undefined;
 
+    // Навигация ещё не готова (приложение запущено нажатием на уведомление) — откроем, когда будет
+    const whenReady = (open) => {
+      if (navigationRef.isReady()) open();
+      else pendingOpenRef.current = open;
+    };
+
     const openFromResponse = (response) => {
       // «Ответить» / «Прочитано» — без открытия чата (и при запуске приложения: последним ответом
       // может оказаться такое нажатие — повторно оно не выполнится)
@@ -93,7 +112,8 @@ export const useMessengerSync = (isLoggedIn) => {
       }
       const content = response?.notification?.request?.content;
       const data = content?.data;
-      if (data?.type !== 'message' || (!data.sender_id && !data.chat_id)) return;
+      const production = isProductionNotice(data);
+      if (!production && (data?.type !== 'message' || (!data.sender_id && !data.chat_id))) return;
 
       // Один и тот же ответ (например, из getLastNotificationResponseAsync) не открываем дважды
       const responseId = response.notification.request.identifier;
@@ -101,6 +121,11 @@ export const useMessengerSync = (isLoggedIn) => {
       handledResponseRef.current = responseId;
       // Иначе после выхода и повторного входа чат открылся бы снова
       Notifications.clearLastNotificationResponseAsync().catch(() => {});
+
+      if (production) {
+        whenReady(() => openProductionNotice(data));
+        return;
+      }
 
       const chatType = data.chat_type || 'direct';
       const params = chatType === 'direct'
@@ -124,8 +149,7 @@ export const useMessengerSync = (isLoggedIn) => {
         navigationRef.dispatch(StackActions.push('Chat', params));
       };
 
-      if (navigationRef.isReady()) open();
-      else pendingOpenRef.current = open;
+      whenReady(open);
     };
 
     const subscription = Notifications.addNotificationResponseReceivedListener(openFromResponse);

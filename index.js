@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import App from './App';
 import { answerWithoutCallScreen, endWithoutCallScreen, incomingCallEvents } from './src/services/incomingCallEvents';
+import { presentInBackground } from './src/services/productionPush';
 
 if (Platform.OS === 'android') {
   // «Ответить» / «Прочитано» в уведомлении о сообщении, когда приложение свёрнуто или закрыто:
@@ -134,6 +135,14 @@ if (Platform.OS === 'android') {
       if (!authToken) return;
       const { presentMessagePush } = require('./src/services/messagePush');
       await presentMessagePush(raw, data).catch(() => {});
+    }
+
+    // Уведомление «Производства» с заголовком показала система; только данными (push_title / push_body) — показываем сами
+    if (presentInBackground(remoteMessage, data)) {
+      const authToken = await AsyncStorage.getItem('token');
+      if (!authToken) return;
+      const { presentProductionPush } = require('./src/services/messagePush');
+      await presentProductionPush(remoteMessage, data).catch(() => {});
     }
 
     if (['call_cancelled', 'call_ended', 'call_answered_elsewhere'].includes(data.type)) {

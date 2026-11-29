@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import { MESSAGE_CATEGORY, READ_ACTION, REPLY_ACTION } from '../utils/notificationActions';
+import { productionNotification } from './productionPush';
 
 export const MESSAGES_CHANNEL_ID = 'messages';
 
@@ -88,4 +89,16 @@ export const presentMessagePush = async (raw, data) => {
     },
     trigger: { channelId: MESSAGES_CHANNEL_ID },
   });
+};
+
+/**
+ * Android: уведомление «Производства» (выходы, отчёты) показываем сами, в том же канале: при открытом приложении
+ * Firebase его не показывает, push только данными — никогда. remoteMessage — от Firebase, data — разобранные данные
+ */
+export const presentProductionPush = async (remoteMessage, data) => {
+  const notification = productionNotification(remoteMessage, data);
+  if (Platform.OS !== 'android' || !notification) return;
+
+  await ensureMessagesChannel();
+  await Notifications.scheduleNotificationAsync({ ...notification, trigger: { channelId: MESSAGES_CHANNEL_ID } });
 };
