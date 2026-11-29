@@ -6,9 +6,11 @@ const isReadableRussianMessage = (value) => (
   !/[{}<>]/.test(value)
 );
 
+// Причина отказа — в error, у ошибок полей — в errors. message у отказов — подпись по коду ответа
+// («Ошибка валидации!», «Не найдено!»), поэтому он последний
 const getServerMessage = (error) => {
   const data = error?.response?.data;
-  const candidates = [data?.message, data?.error];
+  const candidates = [data?.error];
 
   if (data?.errors && typeof data.errors === 'object') {
     Object.values(data.errors).forEach((messages) => {
@@ -17,6 +19,7 @@ const getServerMessage = (error) => {
     });
   }
 
+  candidates.push(data?.message);
   return candidates.find(isReadableRussianMessage);
 };
 
@@ -52,4 +55,15 @@ export const getUserFacingError = (error, fallback = 'Не удалось вып
     default:
       return status >= 500 ? 'Сервер временно недоступен. Попробуйте позже.' : fallback;
   }
+};
+
+// Неверная пара e-mail и пароль: прежний сервер отвечает 401, новый (как легаси) — 422 с этой ошибкой поля
+// email, в том числе уволенному и до «Выслать доступ». Неправильный адрес — другая ошибка поля
+const WRONG_CREDENTIALS = 'The provided credentials are incorrect.';
+
+export const getLoginError = (error) => {
+  const status = error?.response?.status;
+  const wrongPair = status === 401
+    || (status === 422 && error.response.data?.errors?.email?.[0] === WRONG_CREDENTIALS);
+  return wrongPair ? 'Неверный логин или пароль' : getUserFacingError(error, 'Не удалось войти. Попробуйте ещё раз.');
 };

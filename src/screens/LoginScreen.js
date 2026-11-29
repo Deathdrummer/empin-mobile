@@ -13,7 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 import { authAPI } from '../services/api';
-import { getUserFacingError } from '../utils/userFacingError';
+import { getLoginError } from '../utils/userFacingError';
 import { useTheme, useThemedStyles } from '../theme';
 
 export default function LoginScreen({ onLoginSuccess }) {
@@ -64,14 +64,10 @@ export default function LoginScreen({ onLoginSuccess }) {
       if (!emailError) setEmailError(true);
       if (!passwordError) setPasswordError(true);
 
-      const errorMessage = error.response?.status === 401
-        ? 'Неверный логин или пароль'
-        : getUserFacingError(error, 'Не удалось войти. Попробуйте ещё раз.');
-
       Toast.show({
         type: 'error',
         text1: 'Ошибка авторизации',
-        text2: errorMessage,
+        text2: getLoginError(error),
         position: 'top',
         visibilityTime: 4000,
       });
