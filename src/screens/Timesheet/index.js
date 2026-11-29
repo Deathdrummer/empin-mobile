@@ -16,7 +16,7 @@ import { flushTaskChat } from '../../services/taskChat';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
   addDays, canCreateOn, dayRange, daysBetween, filtersKey, formatDayShort, filtersToParams, filterTags, hasFilters, isOfflineError,
-  hasRight, objectTitle, parseDateKey, RIGHT, toDateKey, unseenWarnings,
+  objectTitle, parseDateKey, showsApprovals, showsTurv, toDateKey, unseenWarnings,
 } from '../../utils/tasks';
 import { daysAround, failedDays, reloadAfterChange, savedOnFailure } from '../../utils/planCalendar';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
@@ -483,13 +483,13 @@ function PlanScreenContent() {
               ) : null}
             </TouchableOpacity>
             {/* На согласование: создателям заданий и владельцам права «Согласовывать чужие отчёты» (п. 8.4) */}
-            {hasRight(me, RIGHT.TASK_CREATE) || hasRight(me, RIGHT.REPORT_APPROVE_OTHERS) ? (
+            {showsApprovals(me) ? (
               <TouchableOpacity style={s.actionButton} onPress={() => navigation.navigate('Approvals')} hitSlop={6} accessibilityLabel="На согласование">
                 <Ionicons name="checkmark-done-outline" size={21} color={theme.text} />
               </TouchableOpacity>
             ) : null}
             {/* ТУРВ: членам бригад, водителям и владельцам права «Просматривать ТУРВ» (п. 7.2) */}
-            {me?.brigades?.length || me?.driver || hasRight(me, RIGHT.TIMESHEET_VIEW) ? (
+            {showsTurv(me) ? (
               <TouchableOpacity style={s.actionButton} onPress={() => navigation.navigate('Turv')} hitSlop={6} accessibilityLabel="Табель">
                 <Ionicons name="grid-outline" size={20} color={theme.text} />
               </TouchableOpacity>

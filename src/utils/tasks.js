@@ -101,6 +101,22 @@ export const dayRange = (from, to) => {
 
 export const hasRight = (me, right) => Array.isArray(me?.rights) && me.rights.some((grant) => Number(grant.right) === right);
 
+/**
+ * Кнопка «Табель» (п. 7.2): новый сервер отдаёт `me.turv` — он знает и прошлое членство в бригадах (табель за период
+ * членства); без поля (старый сервер) — по текущим бригадам, водителю и праву «Просматривать ТУРВ»
+ */
+export const showsTurv = (me) => (typeof me?.turv === 'boolean'
+  ? me.turv
+  : Boolean(me?.brigades?.length || me?.driver || hasRight(me, RIGHT.TIMESHEET_VIEW)));
+
+/**
+ * Кнопка «На согласование» (п. 8.4): новый сервер отдаёт `me.can_approve` — создатель согласует отчёты по своим заданиям
+ * и без права 1; без поля (старый сервер) — по правам 1 и 9
+ */
+export const showsApprovals = (me) => (typeof me?.can_approve === 'boolean'
+  ? me.can_approve
+  : hasRight(me, RIGHT.TASK_CREATE) || hasRight(me, RIGHT.REPORT_APPROVE_OTHERS));
+
 /** «Добавить задание» и «Вставить»: право 1 и не прошедшая дата (П-ЗД-05) */
 export const canCreateOn = (me, dateKey, todayKey) => hasRight(me, RIGHT.TASK_CREATE) && daysBetween(todayKey, dateKey) >= 0;
 
