@@ -1,7 +1,10 @@
 export const PUSHER_APP_KEY = process.env.EXPO_PUBLIC_PUSHER_APP_KEY ?? '88f644943a85b36b115e';
 export const PUSHER_CLUSTER = process.env.EXPO_PUBLIC_PUSHER_CLUSTER ?? 'eu';
 
-const channelPrefix = process.env.EXPO_PUBLIC_PUSHER_CHANNEL_PREFIX ?? '';
+// Проект Pusher общий со старым сервером (empin-pro.ru), а номера сотрудников у серверов разные: каналы нового
+// сервера — с префиксом pro-, чтобы события одного человека не приходили другому с тем же номером. Сервер — тот же
+// PUSHER_CHANNEL_PREFIX; при расхождении подпись канала отвечает 403
+const channelPrefix = process.env.EXPO_PUBLIC_PUSHER_CHANNEL_PREFIX ?? 'pro-';
 
 export const userChannel = (staffId) => `private-${channelPrefix}user.${staffId}`;
 
