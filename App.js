@@ -27,7 +27,9 @@ import { clearAttendanceState } from './src/services/attendance';
 import { clearReportsState } from './src/services/reports';
 import { clearDrafts, DRAFTS_STORAGE_KEY } from './src/services/drafts';
 import { clearPendingReplies } from './src/services/messageActions';
-import { authAPI, setUnauthorizedCallback } from './src/services/api';
+import { API_BASE_URL, authAPI, setUnauthorizedCallback } from './src/services/api';
+import { clearLegacySession, TOKEN_SERVER_STORAGE_KEY } from './src/services/legacySession';
+import EmpinVoip from './modules/empin-voip';
 import { disconnectPusher } from './src/services/pusher';
 import { useAppStatePermissions } from './src/hooks/useAppStatePermissions';
 import { requestCallPermissions } from './src/utils/requestCallPermissions';
@@ -47,6 +49,11 @@ import { restoreChatSounds } from './src/services/chatSounds';
 import { getOpenChatsOnStart, START_SCREEN_STORAGE_KEY } from './src/services/startScreen';
 
 const Stack = createNativeStackNavigator();
+
+// Вход старого сервера (empin-pro.ru): там снимаются push и VoIP этого телефона. Вызов при загрузке модуля:
+// index.js импортирует App раньше фоновых обработчиков (push звонка на Android, VoIP на iPhone), поэтому token
+// прочитан до первого 401 нового сервера, который его стирает. Запуск этого не ждёт
+clearLegacySession({ storage: AsyncStorage, apiBase: API_BASE_URL, getVoipToken: () => EmpinVoip?.getVoipTokenAsync(), fetch });
 
 export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -90,7 +97,7 @@ export default function App() {
       await Promise.allSettled([
         disconnectPusher(),
         disableIosVoip(),
-        AsyncStorage.multiRemove(['token', 'user', 'permissions', '@pendingCall', DRAFTS_STORAGE_KEY, START_SCREEN_STORAGE_KEY, PRODUCTION_CACHE_KEY]),
+        AsyncStorage.multiRemove(['token', 'user', 'permissions', TOKEN_SERVER_STORAGE_KEY, '@pendingCall', DRAFTS_STORAGE_KEY, START_SCREEN_STORAGE_KEY, PRODUCTION_CACHE_KEY]),
         // Неотправленные ответы из уведомлений не должны уйти от имени следующего пользователя
         clearPendingReplies(),
         // Неотправленная переписка заданий не должна уйти от имени следующего сотрудника

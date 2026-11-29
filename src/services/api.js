@@ -7,8 +7,9 @@ import { getInstallationId } from './deviceInstallation';
 import Constants from 'expo-constants';
 import { recordCallDiagnostic, getCallDiagnosticSession } from './callDiagnostics';
 import { apiBaseUrl, serverUrl } from './apiConfig';
+import { TOKEN_SERVER_STORAGE_KEY } from './legacySession';
 
-const API_BASE_URL = apiBaseUrl(process.env.EXPO_PUBLIC_API_BASE_URL);
+export const API_BASE_URL = apiBaseUrl(process.env.EXPO_PUBLIC_API_BASE_URL);
 
 // URL сервера без /api для доступа к файлам
 export const SERVER_URL = serverUrl(API_BASE_URL);
@@ -145,6 +146,7 @@ api.interceptors.response.use(
       await AsyncStorage.removeItem('token');
       await AsyncStorage.removeItem('user');
       await AsyncStorage.removeItem('permissions');
+      await AsyncStorage.removeItem(TOKEN_SERVER_STORAGE_KEY);
 
       if (onUnauthorizedCallback) {
         onUnauthorizedCallback();
@@ -161,7 +163,9 @@ export const authAPI = {
     const response = await api.post('/auth/login', { email, password, installation_id: installationId });
     if (response.data.token) {
       const permissions = response.data.user.permissions || [];
-      // Сохраняем токен, пользователя и права
+      // Сохраняем токен, пользователя и права. Отметка сервера — раньше токена:
+      // token без неё считается входом старого сервера (legacySession)
+      await AsyncStorage.setItem(TOKEN_SERVER_STORAGE_KEY, API_BASE_URL);
       await AsyncStorage.setItem('token', response.data.token);
       await AsyncStorage.setItem('user', JSON.stringify(response.data.user));
       await AsyncStorage.setItem('permissions', JSON.stringify(permissions));
@@ -182,6 +186,7 @@ export const authAPI = {
     await AsyncStorage.removeItem('token');
     await AsyncStorage.removeItem('user');
     await AsyncStorage.removeItem('permissions');
+    await AsyncStorage.removeItem(TOKEN_SERVER_STORAGE_KEY);
     // Эмитим событие об очистке прав
     permissionsEmitter.emit([]);
   },
