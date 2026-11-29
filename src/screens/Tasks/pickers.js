@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme, useThemedStyles } from '../../theme';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
-import { productionAPI } from '../../services/production';
+import { loadExecutors, productionAPI } from '../../services/production';
 import { getUserFacingError } from '../../utils/userFacingError';
 import { executorSubtitle, formatReadiness, isOfflineError, shortName } from '../../utils/tasks';
 import { PickerSheet } from './PickerSheet';
@@ -18,17 +18,6 @@ export const objectSubtitle = (object) => [
 const loadError = (error) => (isOfflineError(error)
   ? 'Нет связи'
   : getUserFacingError(error, 'Не удалось загрузить список'));
-
-// Бригады и сотрудники меняются в ERP редко — один запрос на открытие экрана, а не на каждую шторку
-let executorsPromise = null;
-const loadExecutors = () => {
-  executorsPromise = executorsPromise || productionAPI.executors().catch((error) => {
-    executorsPromise = null;
-    throw error;
-  });
-  return executorsPromise;
-};
-export const resetExecutorsCache = () => { executorsPromise = null; };
 
 /**
  * Выбор объекта (п. 5.4): без поиска — подсказки «Недавние» и «Мои объекты»; поиск по активным объектам;

@@ -8,8 +8,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTabBarHeight } from '../../components/TabBar';
 import { useTheme, useThemedStyles } from '../../theme';
 import {
-  cachedDays, closeNotification, emitTasksChanged, forgetTask, getToday, loadNotifications, noteServerToday, productionAPI,
-  refreshMe, saveDays, setCopiedTask, subscribeTasksChanged, useCopiedTask, useNotifications, useProductionMe, useToday,
+  cachedDays, closeNotification, emitTasksChanged, forgetTask, getToday, loadNotifications, noteRightsVersion, noteServerToday,
+  productionAPI, refreshMe, saveDays, setCopiedTask, subscribeAccessChanged, subscribeTasksChanged, useCopiedTask, useNotifications,
+  useProductionMe, useToday,
 } from '../../services/production';
 import { flushTaskChat } from '../../services/taskChat';
 import { getUserFacingError } from '../../utils/userFacingError';
@@ -17,6 +18,7 @@ import {
   addDays, canCreateOn, dayRange, daysBetween, filtersKey, formatDayShort, filtersToParams, filterTags, hasFilters, isOfflineError,
   hasRight, objectTitle, parseDateKey, RIGHT, toDateKey, unseenWarnings,
 } from '../../utils/tasks';
+import { daysAround, failedDays, reloadAfterChange, savedOnFailure } from '../../utils/planCalendar';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import { DayCard } from './components/DayCard';
@@ -108,6 +110,7 @@ function PlanScreenContent() {
       const data = await productionAPI.tasks({ from, to, ...filtersToParams(currentFilters) });
       if (filtersKey(filtersRef.current) !== key) return;
       noteServerToday(data.today);
+      noteRightsVersion(data.rights_version);
       const byDate = Object.fromEntries(dayRange(from, to).map((date) => [date, []]));
       (data.items || []).forEach((task) => { (byDate[task.date] ||= []).push(task); });
       setEntries((prev) => {
@@ -120,24 +123,17 @@ function PlanScreenContent() {
       if (filtersKey(filtersRef.current) !== key) return;
       // Не загрузилось — при следующем открытии дня пробуем снова
       wanted.forEach((date) => loadingRef.current.delete(`${key}|${date}`));
-      const offline = isOfflineError(error);
-      const cached = await cachedDays(wanted.map((date) => `${key}|${date}`));
-      setEntries((prev) => {
-        const next = { ...prev };
-        wanted.forEach((date) => {
-          const saved = cached[`${key}|${date}`];
-          if (saved) next[date] = { items: saved.items, filtered, offline: true };
-          else if (!prev[date]?.items) next[date] = { items: offline ? undefined : [], filtered, offline: true };
-        });
-        return next;
-      });
-      if (!offline) {
+      // «Нет связи» и сохранённые — без связи и при сбое сервера; отказ по запросу (4xx) оставляет прежнее
+      const offline = savedOnFailure(error);
+      const cached = offline ? await cachedDays(wanted.map((date) => `${key}|${date}`)) : {};
+      setEntries((prev) => failedDays(prev, wanted, { offline, filtered, savedOf: (date) => cached[`${key}|${date}`] }));
+      if (!isOfflineError(error)) {
         Toast.show({ type: 'error', text1: 'Не удалось загрузить задания', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
       }
     }
   }, []);
 
-  const around = useCallback((date) => dayRange(addDays(date, -PRELOAD_DAYS), addDays(date, PRELOAD_DAYS)), []);
+  const around = useCallback((date) => daysAround(date, PRELOAD_DAYS), []);
 
   useEffect(() => {
     load(around(current));
@@ -208,11 +204,18 @@ function PlanScreenContent() {
     return () => subscription.remove();
   }, []);
 
-  // Задание создано, изменено, удалено или вставлено — обновляем затронутые дни
+  // Задание создано, изменено, удалено или вставлено — окно вокруг открытого дня перечитываем сразу, остальные дни (и
+  // далёкие даты задания) — когда их откроют
   useEffect(() => subscribeTasksChanged((dates) => {
     loadingRef.current.clear();
-    load([...new Set([...dates, ...around(current)])], { force: true });
-  }), [current, load, around]);
+    load(reloadAfterChange(dates, current, PRELOAD_DAYS), { force: true });
+  }), [current, load]);
+
+  // Доступ изменился в ERP (права, состав бригад) — заново и плашка «Выход на смену», и уведомления с «Нет отчёта»
+  useEffect(() => subscribeAccessChanged(() => {
+    setShiftRefresh((value) => value + 1);
+    reloadNotifications();
+  }), [reloadNotifications]);
 
   // Встряхивание — обновить день, как в прежнем «Табеле»
   useEffect(() => {

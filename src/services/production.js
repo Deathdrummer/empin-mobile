@@ -3,6 +3,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import api from './api';
 import { currentToday, parseDateKey, toDateKey } from '../utils/tasks';
 import { createRepeatKeys } from '../utils/repeatKey';
+import { createSharedRequest } from '../utils/sharedRequest';
+import { rightsOutdated } from '../utils/planCalendar';
+import { refreshPermissions } from '../utils/permissions';
 import { subscribeMessengerEvents } from './messengerStore';
 
 /**
@@ -37,6 +40,11 @@ export const productionAPI = {
   notifications: async () => (await api.get('/production/notifications', READ)).data,
   closeNotification: async (id) => (await api.post(`/production/notifications/${id}/close`, null, WRITE)).data,
 };
+
+// Бригады и сотрудники для выбора исполнителя (п. 5.4): шторки исполнителя и объекта подряд берут один ответ; старше
+// минуты, после смены доступа и выхода из учётной записи — заново (расформированную бригаду сервер уже не примет)
+const executors = createSharedRequest(() => productionAPI.executors(), 60 * 1000);
+export const loadExecutors = () => executors.get();
 
 // ---- Кэш для работы без связи (п. 9.1: календарь и загруженные задания открываются без связи) ----
 
@@ -156,11 +164,14 @@ export const resetProductionState = () => {
   setMe(null);
   setNotices([]);
   setCopiedTask(null);
+  executors.reset();
 };
 
 // ---- «Кто я»: права из ERP с настройками. Без связи — последняя полученная версия (п. 9.1, правило 1) ----
 
 let meValue = null;
+// Запросов «кто я» в пути: пока есть, версию прав из календаря с прежней не сравниваем
+let meRequests = 0;
 const meListeners = new Set();
 
 const setMe = (value) => {
@@ -169,6 +180,7 @@ const setMe = (value) => {
 };
 
 export const refreshMe = async () => {
+  meRequests += 1;
   try {
     const me = await productionAPI.me();
     setMe(me);
@@ -178,6 +190,8 @@ export const refreshMe = async () => {
   } catch {
     if (!meValue) setMe(await cachedMe());
     return meValue;
+  } finally {
+    meRequests -= 1;
   }
 };
 
@@ -294,7 +308,7 @@ export const subscribeTasksChanged = (listener) => {
 };
 
 // ---- Доступ изменился в ERP (права, состав бригад, список водителей): сервер сообщает сразу — права,
-// календарь и открытый табель перечитываются (ИС-СМ-13: отзыв права сразу убирает данные с экрана) ----
+// календарь, выбор исполнителя и открытые экраны перечитываются (ИС-СМ-13: отзыв права сразу убирает данные с экрана) ----
 
 export const ACCESS_CHANGED_EVENT = 'production.access_changed';
 const accessListeners = new Set();
@@ -302,9 +316,22 @@ const accessListeners = new Set();
 subscribeMessengerEvents((name) => {
   if (name !== ACCESS_CHANGED_EVENT) return;
   refreshMe();
+  // И права приложения (/auth/me): по ним кнопки и поле ввода переписки
+  refreshPermissions().catch(() => {});
+  executors.reset();
   emitTasksChanged([]);
   accessListeners.forEach((listener) => listener());
 });
+
+/**
+ * Без Pusher события нет: календарь отвечает с версией прав, и если она не та, что в «кто я», права изменились —
+ * «кто я» и открытые экраны перечитываются, как по событию (П-ПР-24); дни этого ответа уже по новым правам
+ */
+export const noteRightsVersion = (version) => {
+  if (!rightsOutdated(meValue, version, meRequests > 0)) return;
+  refreshMe();
+  accessListeners.forEach((listener) => listener());
+};
 
 export const subscribeAccessChanged = (listener) => {
   accessListeners.add(listener);
