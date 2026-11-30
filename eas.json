@@ -23,15 +23,37 @@
     },
     "testflight": {
       "extends": "production",
-      "credentialsSource": "local",
       "environment": "production",
+      "ios": {
+        "credentialsSource": "remote"
+      },
       "env": {
-        "IOS_WITHOUT_FIREBASE": "true"
+        "IOS_WITHOUT_FIREBASE": "true",
+        "EXPO_PUBLIC_API_BASE_URL": "https://empin-pro.com/api/api",
+        "EXPO_PUBLIC_PUSHER_CHANNEL_PREFIX": "pro-"
+      }
+    },
+    "play-internal": {
+      "extends": "production",
+      "distribution": "store",
+      "environment": "production",
+      "android": {
+        "buildType": "app-bundle"
+      },
+      "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://empin-pro.com/api/api",
+        "EXPO_PUBLIC_PUSHER_CHANNEL_PREFIX": "pro-"
       }
     }
   },
   "submit": {
     "production": {},
+    "play-internal": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "completed"
+      }
+    },
     "testflight": {
       "ios": {
         "appleId": "vlad161rswork@gmail.com",
