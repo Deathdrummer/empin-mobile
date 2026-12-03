@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import App from './App';
 import { answerWithoutCallScreen, endWithoutCallScreen, incomingCallEvents } from './src/services/incomingCallEvents';
+import { isPendingWindowOf } from './src/services/callRemoteEnd';
 import { presentInBackground } from './src/services/productionPush';
 
 if (Platform.OS === 'android') {
@@ -149,10 +150,7 @@ if (Platform.OS === 'android') {
       incomingCallEvents.finish(data.call_id);
       // FCM fallback: скрываем нативное окно звонка если app в killed/background
       // (WebSocket не работает в killed state — foreground обрабатывает через CallContext)
-      const pending = await AsyncStorage.getItem('@pendingCall');
-      let pendingId;
-      try { pendingId = pending ? JSON.parse(pending).callId : null; } catch {}
-      if (!pendingId || String(pendingId) === String(data.call_id)) {
+      if (isPendingWindowOf(await AsyncStorage.getItem('@pendingCall'), data.call_id)) {
         await AsyncStorage.removeItem('@pendingCall');
         RNNotificationCall.hideNotification();
       }

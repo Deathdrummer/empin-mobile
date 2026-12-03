@@ -1,12 +1,22 @@
 // Библиотека экспортирует класс только по имени: импорт по умолчанию — undefined, подключение не начиналось
 import { Pusher } from '@pusher/pusher-websocket-react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import { emitMessengerEvent } from './messengerStore';
 import { SERVER_URL } from './api';
-import { authRetryDelay, isRetryableAuthStatus, PUSHER_APP_KEY, PUSHER_CLUSTER, userChannel } from './pusherConfig';
+import {
+  authRetryDelay,
+  CALL_EVENTS,
+  createReconnect,
+  isRetryableAuthStatus,
+  PUSHER_APP_KEY,
+  PUSHER_CLUSTER,
+  userChannel,
+} from './pusherConfig';
 
 let pusherInstance = null;
 let isConnecting = false;
+let appStateSubscription = null;
 
 // Подпись, с которой Pusher откажет в подписке: нативная часть получает ответ и не ждёт его вечно
 const REFUSED_AUTH = { auth: '' };
@@ -48,6 +58,16 @@ const authorizeChannel = async (channelName, socketId) => {
   }
 };
 
+// Подписки клиент восстанавливает сам после подключения (Android — ChannelManager при CONNECTED)
+const reconnect = createReconnect({
+  connect: () => {
+    if (!pusherInstance) return;
+    console.log('[Pusher] Reconnect');
+    pusherInstance.connect().catch((error) => console.warn('[Pusher] Reconnect error:', error?.message ?? error));
+  },
+  appState: () => AppState.currentState,
+});
+
 /**
  * Получить/инициализировать Pusher instance.
  * Создаётся один раз — singleton.
@@ -62,15 +82,19 @@ export const getPusher = async () => {
   isConnecting = true;
   try {
     const pusher = Pusher.getInstance();
+    reconnect.start();
     await pusher.init({
       apiKey: PUSHER_APP_KEY,
       cluster: PUSHER_CLUSTER,
       useTLS: true,
       onAuthorizer: authorizeChannel,
+      onConnectionStateChange: reconnect.onConnectionState,
     });
 
     await pusher.connect();
     pusherInstance = pusher;
+    // Вернулись на экран, а соединение за время фона разорвалось — подключаемся сразу
+    if (!appStateSubscription) appStateSubscription = AppState.addEventListener('change', reconnect.onAppState);
     console.log('[Pusher] Connected');
     return pusher;
   } finally {
@@ -80,7 +104,7 @@ export const getPusher = async () => {
 
 /**
  * Подписаться на канал звонков пользователя.
- * handlers: { onCallAccepted, onCallRejected, onCallCancelled, onCallEnded, onCallHeld }
+ * handlers: { onCallAccepted, onCallRejected, onCallCancelled, onCallEnded, onCallHeld, onCallAnsweredElsewhere }
  */
 export const subscribeToCalls = async (staffId, handlers) => {
   const pusher = await getPusher();
@@ -92,23 +116,12 @@ export const subscribeToCalls = async (staffId, handlers) => {
       const data = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
       console.log('[Pusher] Event:', event.eventName, data);
 
+      const callHandler = CALL_EVENTS.get(event.eventName);
+      if (callHandler) {
+        handlers[callHandler]?.(data);
+        return;
+      }
       switch (event.eventName) {
-        case 'call.accepted':
-          handlers.onCallAccepted?.(data);
-          break;
-        case 'call.rejected':
-          handlers.onCallRejected?.(data);
-          break;
-        case 'call.cancelled':
-          handlers.onCallCancelled?.(data);
-          break;
-        case 'call.ended':
-          handlers.onCallEnded?.(data);
-          break;
-        // Собеседник удержал звонок или вернулся к нему
-        case 'call.held':
-          handlers.onCallHeld?.(data);
-          break;
         // Мессенджер приходит в тот же личный канал, что и звонки
         case 'message.created':
         case 'message.updated':
@@ -150,9 +163,11 @@ export const unsubscribeFromCalls = async (staffId) => {
  */
 export const disconnectPusher = async () => {
   if (!pusherInstance) return;
+  const pusher = pusherInstance;
+  pusherInstance = null;
+  reconnect.stop();
   try {
-    await pusherInstance.disconnect();
-    pusherInstance = null;
+    await pusher.disconnect();
   } catch (e) {
     console.warn('[Pusher] Disconnect error:', e);
   }

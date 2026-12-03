@@ -10,6 +10,8 @@ import { HOLD, incomingDuringCall, peerOnHoldFromDetails } from '../services/cal
 import { incomingCallEvents, resolveNativeAnswer, setCallScreenMounted, takePendingAnswer } from '../services/incomingCallEvents';
 import { recordCallDiagnostic } from '../services/callDiagnostics';
 import { CALL_CAUSES as C } from '../services/callDiagnosticFormat';
+import { answeredOn, canCloseRejectedCall, isPendingWindowOf, releaseSystemCall } from '../services/callRemoteEnd';
+import { getInstallationId } from '../services/deviceInstallation';
 import EmpinCallService from '../../modules/empin-call-service';
 import { subscribeToCalls, unsubscribeFromCalls } from '../services/pusher';
 import { presentMessagePush, presentProductionPush } from '../services/messagePush';
@@ -211,17 +213,19 @@ export const CallProvider = ({ children, isLoggedIn }) => {
     isLoggedInRef.current = isLoggedIn;
   }, [isLoggedIn]);
 
+  /** Звонки на экране: свой и входящий */
+  const callsOnScreen = () => [callStateRef.current?.callData?.callId, incomingCallDataRef.current?.callId]
+    .filter(Boolean)
+    .map(String);
+
   /**
    * Событие относится к звонку, который сейчас на экране. Запоздавшее событие о прошлом звонке
    * (WebSocket, push) не должно сбрасывать новый звонок.
    */
   const isCurrentCall = (callId) => {
-    const current = callStateRef.current;
-    const ids = [current?.callData?.callId, incomingCallDataRef.current?.callId]
-      .filter(Boolean)
-      .map(String);
+    const ids = callsOnScreen();
     // Исходящий ещё создаётся на сервере: событий о нём пока быть не может
-    if (ids.length === 0) return current?.status !== 'initiating';
+    if (ids.length === 0) return callStateRef.current?.status !== 'initiating';
     return callId == null || ids.includes(String(callId));
   };
 
@@ -237,6 +241,48 @@ export const CallProvider = ({ children, isLoggedIn }) => {
     setCallModalVisible(false);
     setCallEndReason(reason);
     setTimeout(() => setCallEndReason(null), 2000);
+  };
+
+  /** Android: на экране звонков нет — окно из push (index.js) закрываем, только если оно звонка callId или не записано */
+  const takePendingWindow = async (callId) => {
+    if (callsOnScreen().length > 0) return false;
+    let stored = null;
+    try { stored = await AsyncStorage.getItem('@pendingCall'); } catch {}
+    // За время чтения мог появиться другой звонок
+    if (!isPendingWindowOf(stored, callId) || callsOnScreen().length > 0) return false;
+    if (stored) await AsyncStorage.removeItem('@pendingCall').catch(() => {});
+    return true;
+  };
+
+  /** Звонок отменён или завершён не здесь: закрыть его входящий, а окно другого звонка из push не трогать */
+  const closeEndedIncoming = async (callId, reason, cause) => {
+    // Событие о прошлом звонке, пришедшее с опозданием, не трогает текущий
+    if (!isCurrentCall(callId)) return;
+    if (callsOnScreen().length === 0 && !(await takePendingWindow(callId))) return;
+    closeIncomingCall(reason, cause);
+  };
+
+  /** Входящий приняли на другом устройстве сотрудника (elsewhere — точно не здесь): закрыть его здесь */
+  const closeAnsweredElsewhere = async (callId, cause, elsewhere) => {
+    const incoming = isCurrentCall(callId) && incomingCallDataRef.current
+      && !['connecting', 'active'].includes(callStateRef.current?.status);
+    if (incoming || isWaitingCall(callId)) {
+      iosSystemCallIdRef.current = releaseSystemCall(iosSystemCallIdRef.current, callId);
+      endIosSystemCall(callId, 'answeredElsewhere');
+      // Второй, ждавший ответа во время разговора, — тоже: иначе его кнопки висят до тайм-аута 30 с
+      if (finishWaitingCall(callId)) return;
+      closeIncomingCall('answeredElsewhere', cause);
+      return;
+    }
+    // Где приняли, неизвестно, или этот звонок на экране (его принимают здесь) — не трогаем
+    if (!elsewhere || callsOnScreen().includes(String(callId))) return;
+    // Поздний push о входящем не покажет его снова
+    incomingCallEvents.finish(callId);
+    endIosSystemCall(callId, 'answeredElsewhere');
+    if (await takePendingWindow(callId)) {
+      recordCallDiagnostic('close-incoming', { callId, cause });
+      RNNotificationCall.hideNotification();
+    }
   };
 
   // Загружаем staff_id текущего пользователя для WebSocket подписки
@@ -290,12 +336,22 @@ export const CallProvider = ({ children, isLoggedIn }) => {
         recordCallDiagnostic('ws-rejected', { callId: data.call_id });
         // Caller получает: callee отклонил
         console.log('[WS] Call rejected:', data.call_id);
+        // iPhone: исходящий в CallKit закрываем здесь — сброс в «idle» эффект закрытия CallKit не видит
+        iosSystemCallIdRef.current = releaseSystemCall(iosSystemCallIdRef.current, data.call_id);
+        endIosSystemCall(data.call_id, 'declined');
         if (!isCurrentCall(data.call_id)) return;
         setCallTimeoutId(prev => { if (prev) clearTimeout(prev); return null; });
         callStateRef.current?.resetToIdle?.(C.remoteWs);
         setCallEndReason('rejected');
         setTimeout(() => {
           setCallEndReason(null);
+          // За 3 с мог начаться другой звонок — его экран не закрываем
+          const current = callStateRef.current;
+          if (!canCloseRejectedCall(data.call_id, {
+            status: current?.status,
+            callId: current?.callData?.callId,
+            incomingCallId: incomingCallDataRef.current?.callId,
+          })) return;
           setCallModalVisible(false);
           setIncomingCallData(null);
         }, 3000);
@@ -309,8 +365,7 @@ export const CallProvider = ({ children, isLoggedIn }) => {
         endIosSystemCall(data.call_id, 'remoteEnded');
         // Отменил тот, кто ждал ответа во время нашего разговора
         if (finishWaitingCall(data.call_id)) return;
-        if (!isCurrentCall(data.call_id)) return;
-        closeIncomingCall('cancelled', C.remoteWs);
+        closeEndedIncoming(data.call_id, 'cancelled', C.remoteWs);
       },
 
       onCallEnded: (data) => {
@@ -335,6 +390,14 @@ export const CallProvider = ({ children, isLoggedIn }) => {
         // Собеседник удержал разговор (ему звонят по сотовой связи или он ответил на второй) или вернулся
         if (!isCurrentCall(data.call_id) || callStateRef.current?.callData?.callId == null) return;
         callStateRef.current?.setPeerOnHold?.(Boolean(data.on_hold));
+      },
+
+      onCallAnsweredElsewhere: async (data) => {
+        recordCallDiagnostic('ws-answered-elsewhere', { callId: data.call_id });
+        // Событие приходит всем устройствам сотрудника, в том числе принявшему
+        const where = answeredOn(data.installation_id, await getInstallationId().catch(() => null));
+        if (where === 'here') return;
+        closeAnsweredElsewhere(data.call_id, C.remoteWs, where === 'other');
       },
     });
 
@@ -670,6 +733,8 @@ export const CallProvider = ({ children, isLoggedIn }) => {
         // Обновляем ref напрямую — не ждём useEffect, исключаем race condition
       incomingCallDataRef.current = callData;
       setIncomingCallData(callData);
+      // «Отклонён» прошлого исходящего не должен скрыть кнопки входящего
+      setCallEndReason(null);
 
       // onMessage срабатывает ТОЛЬКО когда приложение в foreground.
       // React доступен — показываем модал напрямую (полноэкранный красивый UI).
@@ -688,18 +753,16 @@ export const CallProvider = ({ children, isLoggedIn }) => {
       incomingCallEvents.finish(data.call_id);
       endIosSystemCall(data.call_id, 'remoteEnded');
       if (finishWaitingCall(data.call_id) || finishParkedCall(data.call_id)) return;
-      // Push о прошлом звонке, пришедший с опозданием, не трогает текущий
-      if (!isCurrentCall(data.call_id)) return;
-      closeIncomingCall(data.type === 'call_cancelled' ? 'cancelled' : 'ended', C.remotePush);
+      closeEndedIncoming(data.call_id, data.type === 'call_cancelled' ? 'cancelled' : 'ended', C.remotePush);
     }
 
     if (data.type === 'call_accepted' && isCurrentCall(data.call_id)) {
       callStateRef.current?.markAccepted?.();
     }
 
-    if (data.type === 'call_answered_elsewhere' && isCurrentCall(data.call_id)
-      && incomingCallDataRef.current && !['connecting', 'active'].includes(callStateRef.current?.status)) {
-      closeIncomingCall('answeredElsewhere', C.remotePush);
+    // Этот push сервер шлёт только тем телефонам сотрудника, которые звонок не принимали
+    if (data.type === 'call_answered_elsewhere') {
+      closeAnsweredElsewhere(data.call_id, C.remotePush, true);
     }
 
   }, [isLoggedIn]);

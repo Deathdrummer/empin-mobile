@@ -129,9 +129,10 @@ export const setIosCallHeld = async (callId: string | number | null | undefined,
   await EmpinVoip.setHeldAsync(String(callId), onHold).catch(() => {});
 };
 
+// answeredElsewhere — звонок принят на другом устройстве сотрудника
 export const endIosSystemCall = async (
   callId: string | number | null | undefined,
-  reason: 'failed' | 'unanswered' | 'timeout' | 'declined' | 'remoteEnded' = 'remoteEnded'
+  reason: 'failed' | 'unanswered' | 'timeout' | 'declined' | 'remoteEnded' | 'answeredElsewhere' = 'remoteEnded'
 ): Promise<void> => {
   if (!callId || !isIosVoipAvailable() || !EmpinVoip) return;
   await EmpinVoip.endCallAsync(String(callId), reason).catch(() => {});
