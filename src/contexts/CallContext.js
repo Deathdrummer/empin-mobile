@@ -10,7 +10,7 @@ import { HOLD, incomingDuringCall, peerOnHoldFromDetails } from '../services/cal
 import { incomingCallEvents, resolveNativeAnswer, setCallScreenMounted, takePendingAnswer } from '../services/incomingCallEvents';
 import { recordCallDiagnostic } from '../services/callDiagnostics';
 import { CALL_CAUSES as C } from '../services/callDiagnosticFormat';
-import { answeredOn, canCloseRejectedCall, isPendingWindowOf, releaseSystemCall } from '../services/callRemoteEnd';
+import { answeredOn, canCloseRejectedCall, isPendingWindowOf, isStaleCallTap, releaseSystemCall } from '../services/callRemoteEnd';
 import { getInstallationId } from '../services/deviceInstallation';
 import EmpinCallService from '../../modules/empin-call-service';
 import { subscribeToCalls, unsubscribeFromCalls } from '../services/pusher';
@@ -894,7 +894,10 @@ export const CallProvider = ({ children, isLoggedIn }) => {
 
     // expo-notifications: тап по уведомлению (когда app в background и юзер тапнул)
     notifResponseListenerRef.current = Notifications.addNotificationResponseReceivedListener((response) => {
-      handlePushNotificationRef.current?.(response.notification);
+      const { notification } = response;
+      // iPhone без VoIP: старое уведомление о звонке не открывает его снова (Android сюда не входит — там date бывает временем сервера)
+      if (Platform.OS === 'ios' && isStaleCallTap(notification.request.content.data, notification.date, Date.now())) return;
+      handlePushNotificationRef.current?.(notification);
     });
 
     return () => {

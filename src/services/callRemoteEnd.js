@@ -18,6 +18,13 @@ export const answeredOn = (installationId, ownInstallationId) => {
   return sameId(installationId, ownInstallationId) ? 'here' : 'other';
 };
 
+/** iPhone: на уведомление о звонке нажали позже 90 с от его прихода — звонок не открываем (оба времени — часы телефона, у iOS в секундах) */
+export const isStaleCallTap = (data, notificationDateSec, nowMs, maxAgeSec = 90) => {
+  const sentAt = Number(notificationDateSec);
+  return data?.type === 'incoming_call' && notificationDateSec != null && Number.isFinite(sentAt)
+    && nowMs / 1000 - sentAt > maxAgeSec;
+};
+
 /** Android: окно звонка из push (index.js) записано в @pendingCall — закрывать, если оно звонка callId или не записано */
 export const isPendingWindowOf = (stored, callId) => {
   let pendingId = null;
