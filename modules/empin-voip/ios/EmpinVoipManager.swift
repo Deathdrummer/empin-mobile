@@ -15,6 +15,8 @@ public final class EmpinVoipManager: NSObject, PKPushRegistryDelegate, CXProvide
   private static let callTimeout: TimeInterval = 45
   // Одновременно звонков приложения: идущий и удержанный. Третий получает «занято»
   private static let maximumCalls = 2
+  // Метка сервера у номера сотрудника в журнале «Недавние» — тот же префикс, что у каналов Pusher нового сервера
+  private static let recentsPrefix = "pro-"
 
   private let lock = NSLock()
   private var registry: PKPushRegistry?
@@ -120,7 +122,7 @@ public final class EmpinVoipManager: NSObject, PKPushRegistryDelegate, CXProvide
     callsById[callId] = record
     callsByUUID[uuid] = record
 
-    let handle = CXHandle(type: .generic, value: calleeId)
+    let handle = Self.recentsHandle(staffId: calleeId, callId: callId)
     let action = CXStartCallAction(call: uuid, handle: handle)
     action.isVideo = false
 
@@ -158,7 +160,7 @@ public final class EmpinVoipManager: NSObject, PKPushRegistryDelegate, CXProvide
   }
 
   /// Нажатие на звонок приложения в журнале «Недавние» (или «Позвонить» в контакте): iOS открывает
-  /// приложение с INStartCallIntent. В журнал записан идентификатор сотрудника (CXHandle звонка) —
+  /// приложение с INStartCallIntent. В журнал записан номер сотрудника с меткой сервера (CXHandle звонка) —
   /// JS набирает его, как кнопка «Позвонить» в приложении.
   public func handleUserActivity(_ activity: NSUserActivity) -> Bool {
     guard let intent = activity.interaction?.intent else {
@@ -174,9 +176,14 @@ public final class EmpinVoipManager: NSObject, PKPushRegistryDelegate, CXProvide
       return false
     }
 
-    guard let staffId = person?.personHandle?.value, Int(staffId) != nil else {
+    // Запись без метки сделана до перехода на новый сервер: там у сотрудников другие номера — не набираем
+    guard
+      let value = person?.personHandle?.value, value.hasPrefix(Self.recentsPrefix),
+      let staffNumber = Int(value.dropFirst(Self.recentsPrefix.count)), staffNumber > 0
+    else {
       return false
     }
+    let staffId = String(staffNumber)
 
     var event: [String: Any] = [
       "eventId": UUID().uuidString,
@@ -214,6 +221,8 @@ public final class EmpinVoipManager: NSObject, PKPushRegistryDelegate, CXProvide
       endReason = .unanswered
     case "declined":
       endReason = .declinedElsewhere
+    case "answeredElsewhere":
+      endReason = .answeredElsewhere
     default:
       endReason = .remoteEnded
     }
@@ -233,10 +242,11 @@ public final class EmpinVoipManager: NSObject, PKPushRegistryDelegate, CXProvide
       return false
     }
 
-    if type == "call_answered_elsewhere" && record.answered { return true }
+    let answeredElsewhere = type == "call_answered_elsewhere"
+    if answeredElsewhere && record.answered { return true }
     // Сервер уже знает о завершении: JS только сбрасывает экран и выходит из канала
-    enqueueEvent(type: type == "call_answered_elsewhere" ? "answeredElsewhere" : "remoteEnded", record: record)
-    provider?.reportCall(with: record.uuid, endedAt: Date(), reason: .remoteEnded)
+    enqueueEvent(type: answeredElsewhere ? "answeredElsewhere" : "remoteEnded", record: record)
+    provider?.reportCall(with: record.uuid, endedAt: Date(), reason: answeredElsewhere ? .answeredElsewhere : .remoteEnded)
     cleanupCall(record)
     return true
   }
@@ -302,14 +312,7 @@ public final class EmpinVoipManager: NSObject, PKPushRegistryDelegate, CXProvide
       return
     }
 
-    // Истёкший входящий нельзя возобновлять. Требование PushKit о reportNewIncomingCall
-    // выполняем внутри reportAndEndInvalidCall, затем сразу закрываем CallKit.
-    if let value = stringValue(data["expires_at"]), let expiresAt = TimeInterval(value),
-       expiresAt > 0, expiresAt <= Date().timeIntervalSince1970 {
-      reportAndEndInvalidCall(completion: completion)
-      return
-    }
-
+    // expires_at с часами телефона не сверяем: они могут спешить, а поздний VoIP APNs не доставит (apns-expiration 0)
     let callUUID = UUID(uuidString: stringValue(data["call_uuid"]) ?? "") ?? UUID()
     let callerName = stringValue(data["caller_name"]) ?? "Неизвестный"
     let callerId = stringValue(data["caller_id"])
@@ -324,8 +327,7 @@ public final class EmpinVoipManager: NSObject, PKPushRegistryDelegate, CXProvide
     )
 
     let update = CXCallUpdate()
-    // В журнал «Недавние» — id сотрудника: по нему работает перезвон. Без id — нечисловая метка (перезвона не будет)
-    update.remoteHandle = CXHandle(type: .generic, value: callerId ?? "call-\(callId)")
+    update.remoteHandle = Self.recentsHandle(staffId: callerId, callId: callId)
     update.localizedCallerName = callerName
     update.hasVideo = false
     update.supportsDTMF = false
@@ -491,6 +493,14 @@ public final class EmpinVoipManager: NSObject, PKPushRegistryDelegate, CXProvide
       cleanupCall(record)
     }
     return callsById.count
+  }
+
+  /// Строка журнала «Недавние»: номер сотрудника с меткой сервера (по нему перезвон), без номера — метка звонка без числа
+  private static func recentsHandle(staffId: String?, callId: String) -> CXHandle {
+    guard let staffId, Int(staffId) != nil else {
+      return CXHandle(type: .generic, value: "call-\(callId)")
+    }
+    return CXHandle(type: .generic, value: recentsPrefix + staffId)
   }
 
   /// VoIP-push без данных звонка всё равно нужно показать CallKit (требование PushKit) — показываем и сразу закрываем.

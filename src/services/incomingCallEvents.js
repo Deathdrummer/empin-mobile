@@ -13,12 +13,11 @@ export const createIncomingCallEvents = ({ now = Date.now, retentionMs = 300000,
       ended.set(String(callId), now());
       prune();
     },
-    canPresent: (callId, expiresAt) => {
+    // expires_at с часами телефона не сверяем: часы могут спешить, а поздний push не доставят APNs и FCM
+    canPresent: (callId) => {
       prune();
       if (!/^\d+$/.test(String(callId))) return false;
-      if (ended.has(String(callId))) return false;
-      const expiry = Number(expiresAt);
-      return !Number.isFinite(expiry) || expiry <= 0 || expiry * 1000 > now();
+      return !ended.has(String(callId));
     },
   };
 };
@@ -69,7 +68,7 @@ export const selectIncomingCall = (eventCallId, storedCall, foregroundCall) => {
 // содержит серверный ID. Актуальность и право принять окончательно проверяет accept API.
 export const resolveNativeAnswer = (eventCallId, storedCall, foregroundCall, canPresent) => {
   const local = selectIncomingCall(eventCallId, storedCall, foregroundCall);
-  if (local) return canPresent(local.callId, local.expiresAt) ? local : null;
+  if (local) return canPresent(local.callId) ? local : null;
   const id = String(eventCallId ?? '');
   return /^[1-9]\d{0,14}$/.test(id) && canPresent(id)
     ? { callId: id, callType: 'audio' } : null;
