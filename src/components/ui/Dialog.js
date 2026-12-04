@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -13,11 +13,15 @@ import {
 import { useThemedStyles } from '../../theme';
 import { STATUS_BAR_HIDDEN } from '../../utils/statusBar';
 
+// Кнопки столбиком — во всю ширину, без растяжения по высоте (иначе карточка их не вмещает)
+const VerticalButtons = createContext(false);
+
 /**
  * Диалог по центру экрана в стиле приложения: заголовок, текст, содержимое и кнопки.
  * keyboard — окно с полем ввода: поднимается над клавиатурой (и не перекрывает строку состояния на Android).
+ * vertical — кнопки столбиком: для трёх вариантов и длинных подписей.
  */
-export const Dialog = ({ visible, onClose, icon, title, message, children, buttons, keyboard = false, wide = false }) => {
+export const Dialog = ({ visible, onClose, icon, title, message, children, buttons, keyboard = false, wide = false, vertical = false }) => {
   const s = useThemedStyles(makeStyles);
 
   return (
@@ -39,20 +43,26 @@ export const Dialog = ({ visible, onClose, icon, title, message, children, butto
           {title ? <Text style={s.title}>{title}</Text> : null}
           {message ? <Text style={s.message}>{message}</Text> : null}
           {children}
-          {buttons ? <View style={s.buttons}>{buttons}</View> : null}
+          {buttons ? (
+            <VerticalButtons.Provider value={vertical}>
+              <View style={[s.buttons, vertical && s.buttonsVertical]}>{buttons}</View>
+            </VerticalButtons.Provider>
+          ) : null}
         </View>
       </KeyboardAvoidingView>
     </Modal>
   );
 };
 
-/** Кнопка диалога: secondary — нейтральная, primary — акцентная, danger — удаление и отклонение, success — согласование */
+/** Кнопка диалога: secondary — нейтральная, primary — акцентная, danger — удаление и отклонение, success — согласование,
+ * plain — без подложки («Отмена» под кнопками столбиком) */
 export const DialogButton = ({ title, onPress, variant = 'secondary', disabled = false, loading = false }) => {
   const s = useThemedStyles(makeStyles);
-  const textStyle = variant === 'secondary' ? s.secondaryText : s.filledText;
+  const vertical = useContext(VerticalButtons);
+  const textStyle = variant === 'secondary' || variant === 'plain' ? s.secondaryText : s.filledText;
   return (
     <TouchableOpacity
-      style={[s.button, s[variant], disabled && !loading && s.disabled]}
+      style={[s.button, vertical && s.buttonVertical, s[variant], disabled && !loading && s.disabled]}
       onPress={onPress}
       disabled={disabled || loading}
       activeOpacity={0.75}
@@ -116,6 +126,10 @@ const makeStyles = (theme) => StyleSheet.create({
     gap: 10,
     marginTop: 18,
   },
+  buttonsVertical: {
+    flexDirection: 'column',
+    gap: 8,
+  },
   button: {
     flex: 1,
     minHeight: 46,
@@ -123,6 +137,10 @@ const makeStyles = (theme) => StyleSheet.create({
     paddingHorizontal: 10,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  buttonVertical: {
+    flex: 0,
+    alignSelf: 'stretch',
   },
   secondary: {
     backgroundColor: theme.inputBackground,
@@ -132,6 +150,9 @@ const makeStyles = (theme) => StyleSheet.create({
   },
   danger: {
     backgroundColor: theme.danger,
+  },
+  plain: {
+    backgroundColor: 'transparent',
   },
   // Согласование отчёта (решение пользователя 19.11.2026: «Согласовать» — зелёная)
   success: {

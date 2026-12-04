@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   AppState,
   BackHandler,
   FlatList,
@@ -59,6 +58,7 @@ import { ChatAvatar } from '../../components/chat/ChatAvatar';
 import { ChatBackground } from '../../components/chat/ChatBackground';
 import { MessageBubble, normalizeMedia } from '../../components/chat/MessageBubble';
 import { MessageContextMenu, QUICK_REACTIONS } from '../../components/chat/MessageContextMenu';
+import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import { messagesText, shareMediaItem, shareMessages } from '../../services/messageShare';
 import ForwardSheet from './ForwardSheet';
 import ReadersSheet from './ReadersSheet';
@@ -196,6 +196,7 @@ export default function ChatScreen({ navigation, route }) {
   const [editing, setEditing] = useState(null);
   // Меню по долгому нажатию: строка ленты и её положение на экране
   const [menu, setMenu] = useState(null);
+  const [deleteAsk, setDeleteAsk] = useState(null);
   const actionMessage = useMemo(() => (menu ? { ...menu.item.message, isMine: menu.item.mine } : null), [menu]);
   // Пересылка, «Поделиться», подтверждение удаления — после закрытия меню (иначе на iOS зависание, см. хук).
   // Пока меню закрывается, оно остаётся в дереве с visible=false — так iOS сообщит о закрытии.
@@ -860,24 +861,21 @@ export default function ChatScreen({ navigation, route }) {
       }
     };
 
-    const title = several ? `Удалить ${count} ${plural(count, 'сообщение', 'сообщения', 'сообщений')}?` : 'Удалить сообщение?';
-    if (!forEveryone) {
-      Alert.alert(title, several
-        ? ''
-        : '', [
-        { text: 'Отмена', style: 'cancel' },
-        { text: 'Удалить у меня', style: 'destructive', onPress: run(hideForMe) },
-      ]);
-      return;
-    }
-    Alert.alert(title, isObject
-      ? ''
-      : '', [
-      { text: 'Отмена', style: 'cancel' },
-      { text: 'Удалить у меня', onPress: run(hideForMe) },
-      { text: 'Удалить у всех', style: 'destructive', onPress: run(removeForEveryone) },
-    ]);
-  }, [can, isMine, isObject, chatId, dropMessages, loadInfo, hideForMe, removeForEveryone]);
+    setDeleteAsk({
+      title: several ? `Удалить ${count} ${plural(count, 'сообщение', 'сообщения', 'сообщений')}?` : 'Удалить сообщение?',
+      forMe: run(hideForMe),
+      forEveryone: forEveryone ? run(removeForEveryone) : null,
+    });
+  }, [can, isMine, chatId, dropMessages, loadInfo, hideForMe, removeForEveryone]);
+
+  // Окно удаления — диалог приложения; во время закрытия показывает прежний текст
+  const lastDeleteAsk = useRef(null);
+  if (deleteAsk) lastDeleteAsk.current = deleteAsk;
+  const shownDeleteAsk = deleteAsk ?? lastDeleteAsk.current;
+  const answerDelete = (action) => () => {
+    setDeleteAsk(null);
+    action?.();
+  };
 
   const togglePin = useCallback(async (message) => {
     setMenu(null);
@@ -1712,6 +1710,25 @@ export default function ChatScreen({ navigation, route }) {
             // Пересланное в этот же чат появится сразу (себе событие не приходит)
             if ((data?.chat_ids || []).map(Number).includes(Number(chatId))) loadLatest(chatId);
           }}
+        />
+
+        <Dialog
+          visible={Boolean(deleteAsk)}
+          onClose={answerDelete(null)}
+          title={shownDeleteAsk?.title}
+          vertical={Boolean(shownDeleteAsk?.forEveryone)}
+          buttons={shownDeleteAsk?.forEveryone ? (
+            <>
+              <DialogButton title="Удалить у всех" variant="danger" onPress={answerDelete(shownDeleteAsk.forEveryone)} />
+              <DialogButton title="Удалить у меня" onPress={answerDelete(shownDeleteAsk.forMe)} />
+              <DialogButton title="Отмена" variant="plain" onPress={answerDelete(null)} />
+            </>
+          ) : (
+            <>
+              <DialogButton title="Отмена" onPress={answerDelete(null)} />
+              <DialogButton title="Удалить у меня" variant="danger" onPress={answerDelete(shownDeleteAsk?.forMe)} />
+            </>
+          )}
         />
 
         <ReadersSheet
