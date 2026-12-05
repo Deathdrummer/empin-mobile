@@ -14,6 +14,12 @@ const MESSAGE_SENT_VOLUME = 0.2;
 
 let enabled = true;
 let sentPlayer = null;
+// Играет ли сейчас голосовое (общий плеер сообщает сам — без взаимного импорта)
+let isVoicePlaying = () => false;
+
+export const setVoicePlayingCheck = (check) => {
+  isVoicePlaying = check;
+};
 
 const ensurePlayer = () => {
   if (!sentPlayer) sentPlayer = createAudioPlayer(require('../../assets/sounds/message-sent.wav'));
@@ -48,8 +54,9 @@ export const playMessageSent = async () => {
   if (!enabled || isCallAudioActive()) return;
   try {
     // iOS: «тихий» режим (ambient) — переключатель звука на корпусе глушит звук отправки,
-    // а музыка из других приложений не останавливается
-    if (Platform.OS === 'ios') {
+    // а музыка из других приложений не останавливается. Пока играет голосовое, режим не трогаем:
+    // при выключенном звуке iPhone оно замолчало бы посреди воспроизведения
+    if (Platform.OS === 'ios' && !isVoicePlaying()) {
       await setAudioModeAsync({ playsInSilentMode: false, allowsRecording: false, interruptionMode: 'mixWithOthers' });
     }
     const player = ensurePlayer();

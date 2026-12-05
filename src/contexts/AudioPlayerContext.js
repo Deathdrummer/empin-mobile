@@ -1,110 +1,40 @@
-import React, { createContext, useContext, useRef, useState, useEffect } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { onCallAudioChange } from '../services/callAudioState';
+import React, { createContext, useContext, useMemo } from 'react';
+import {
+  setMediaSpeed,
+  useMediaSpeed,
+  useMediaSpeedsLoaded,
+  useMediaSpeedsSync,
+} from '../services/mediaSpeeds';
+import { registerExternalPlayer, unregisterExternalPlayer } from '../services/voicePlayer';
 
 const AudioPlayerContext = createContext(null);
 
-const AUDIO_PLAYBACK_RATE_KEY = '@audio_playback_rate';
-const VIDEO_PLAYBACK_RATE_KEY = '@video_playback_rate';
+const setAudioPlaybackRate = (rate) => setMediaSpeed('voice', rate);
+const setVideoPlaybackRate = (rate) => setMediaSpeed('video', rate);
 
-export const AudioPlayerProvider = ({ children }) => {
-  const currentPlayerRef = useRef(null);
-  const [audioPlaybackRate, setAudioPlaybackRateState] = useState(1.0);
-  const [videoPlaybackRate, setVideoPlaybackRateState] = useState(1.0);
-  const [isLoaded, setIsLoaded] = useState(false);
+/**
+ * Один на приложение (App.js). Скорости голосовых и видео — общие для устройств сотрудника (mediaSpeeds),
+ * голосовые чатов — в общем плеере (voicePlayer); плееры табеля регистрируются здесь и звучат по очереди
+ * с ним. Пауза при звонке — в voicePlayer.
+ */
+export const AudioPlayerProvider = ({ isLoggedIn = false, children }) => {
+  useMediaSpeedsSync(isLoggedIn);
+  const audioPlaybackRate = useMediaSpeed('voice');
+  const videoPlaybackRate = useMediaSpeed('video');
+  const isLoaded = useMediaSpeedsLoaded();
 
-  // Загрузка сохраненных скоростей при инициализации
-  useEffect(() => {
-    const loadPlaybackRates = async () => {
-      try {
-        const [audioRate, videoRate] = await Promise.all([
-          AsyncStorage.getItem(AUDIO_PLAYBACK_RATE_KEY),
-          AsyncStorage.getItem(VIDEO_PLAYBACK_RATE_KEY),
-        ]);
-
-        if (audioRate !== null) {
-          const parsedAudioRate = parseFloat(audioRate);
-          if (!isNaN(parsedAudioRate)) {
-            setAudioPlaybackRateState(parsedAudioRate);
-          }
-        }
-
-        if (videoRate !== null) {
-          const parsedVideoRate = parseFloat(videoRate);
-          if (!isNaN(parsedVideoRate)) {
-            setVideoPlaybackRateState(parsedVideoRate);
-          }
-        }
-      } catch (error) {
-        console.error('Failed to load playback rates', { error: error.message });
-      } finally {
-        setIsLoaded(true);
-      }
-    };
-
-    loadPlaybackRates();
-  }, []);
-
-  const setAudioPlaybackRate = async (rate) => {
-    try {
-      setAudioPlaybackRateState(rate);
-      await AsyncStorage.setItem(AUDIO_PLAYBACK_RATE_KEY, rate.toString());
-    } catch (error) {
-      console.error('Failed to save audio playback rate', { error: error.message });
-    }
-  };
-
-  const setVideoPlaybackRate = async (rate) => {
-    try {
-      setVideoPlaybackRateState(rate);
-      await AsyncStorage.setItem(VIDEO_PLAYBACK_RATE_KEY, rate.toString());
-    } catch (error) {
-      console.error('Failed to save video playback rate', { error: error.message });
-    }
-  };
-
-  // Начался звонок — играющее голосовое на паузу сразу (до ответа): иначе оно звучало бы поверх разговора,
-  // а пауза уже во время разговора на iOS выключила бы общую аудиосессию вместе со звуком звонка
-  useEffect(() => onCallAudioChange((active) => {
-    const current = currentPlayerRef.current?.player;
-    if (!active || !current?.playing) return;
-    try {
-      current.pause();
-    } catch (error) {
-      console.warn('[Audio] Не удалось поставить на паузу перед звонком:', error?.message ?? error);
-    }
-  }), []);
-
-  const registerPlayer = React.useCallback((player, playerId) => {
-    // Если уже есть активный плеер с другим ID, останавливаем его
-    if (currentPlayerRef.current && currentPlayerRef.current.id !== playerId) {
-      try {
-        currentPlayerRef.current.player.pause();
-      } catch (error) {
-        console.error('Failed to pause previous player', { error: error.message });
-      }
-    }
-    currentPlayerRef.current = { player, id: playerId };
-  }, []);
-
-  const unregisterPlayer = React.useCallback((playerId) => {
-    if (currentPlayerRef.current && currentPlayerRef.current.id === playerId) {
-      currentPlayerRef.current = null;
-    }
-  }, []);
+  const value = useMemo(() => ({
+    registerPlayer: registerExternalPlayer,
+    unregisterPlayer: unregisterExternalPlayer,
+    audioPlaybackRate,
+    setAudioPlaybackRate,
+    videoPlaybackRate,
+    setVideoPlaybackRate,
+    isLoaded,
+  }), [audioPlaybackRate, videoPlaybackRate, isLoaded]);
 
   return (
-    <AudioPlayerContext.Provider
-      value={{
-        registerPlayer,
-        unregisterPlayer,
-        audioPlaybackRate,
-        setAudioPlaybackRate,
-        videoPlaybackRate,
-        setVideoPlaybackRate,
-        isLoaded,
-      }}
-    >
+    <AudioPlayerContext.Provider value={value}>
       {children}
     </AudioPlayerContext.Provider>
   );

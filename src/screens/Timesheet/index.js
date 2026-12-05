@@ -34,7 +34,6 @@ import { useTaskChat } from './hooks/useTaskChat';
 import { FilterSheet } from '../Tasks/FilterSheet';
 import { NotificationsSheet } from '../Tasks/NotificationsSheet';
 import { ExecutorPickerSheet, ForeignObjectDialog, ObjectPickerSheet } from '../Tasks/pickers';
-import { AudioPlayerProvider } from '../../contexts/AudioPlayerContext';
 import { SwipeControlProvider, useSwipeControl } from '../../contexts/SwipeControlContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -461,7 +460,7 @@ function PlanScreenContent() {
   );
 
   return (
-    <AudioPlayerProvider>
+    <>
       {/* Низ без отступа: на iPhone день прокручивается под «стеклянной» панелью вкладок (iOS 26),
           отступ на её высоту — внутри карточки дня (см. DayCard, bottomInset) */}
       <SafeAreaView style={s.container} edges={['top']}>
@@ -602,7 +601,7 @@ function PlanScreenContent() {
           )}
         />
       </SafeAreaView>
-    </AudioPlayerProvider>
+    </>
   );
 }
 

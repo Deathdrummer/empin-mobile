@@ -34,7 +34,7 @@ import { setActiveChatId, setTotalUnread, subscribeMessengerEvents } from '../..
 import { getDraft, setDraft } from '../../services/drafts';
 import { playMessageSent } from '../../services/chatSounds';
 import { isCallAudioActive } from '../../services/callAudioState';
-import { AudioPlayerProvider } from '../../contexts/AudioPlayerContext';
+import { stopVoiceOf, useVoicePlaylist } from '../../services/voicePlayer';
 import { useCallContext } from '../../contexts/CallContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
@@ -61,6 +61,7 @@ import {
   isSameDay,
   mediaLabel,
   plural,
+  shortName,
 } from '../../utils/chatFormat';
 import { ChatAvatar } from '../../components/chat/ChatAvatar';
 import { ChatBackground } from '../../components/chat/ChatBackground';
@@ -81,6 +82,7 @@ import {
   failedInFeed, messageStatus, nextPinnedList, pinnedBarPress, pinnedMenuActions, setPinnedFlag, unpinInSequence,
 } from '../../utils/pinnedMessages';
 import { HIGHLIGHT_MS, SCROLL_RETRY_MS, highlightOf, jumpTarget, scrollRetry } from '../../utils/messageJump';
+import { VoicePlayerBar } from '../../components/chat/VoicePlayerBar';
 import { cachedFileUri } from '../../components/ui/CachedImage';
 import { GlassView } from '../../components/ui/GlassView';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -503,6 +505,10 @@ export default function ChatScreen({ navigation, route }) {
     [me.staffId]
   );
 
+  // Голосовые ленты — общему плееру: ⏮/⏭ и автоследующее (подпись автора — как в пузыре)
+  const voiceAuthor = useCallback((message) => (isMine(message) ? 'Вы' : shortName(message.from)), [isMine]);
+  useVoicePlaylist(chatId, messages, { mediaOf: normalizeMedia, authorOf: voiceAuthor, chatType, title });
+
   const markRead = useCallback((list) => {
     if (!chatId || !focusedRef.current || AppState.currentState !== 'active') return;
     const lastFromOthers = [...list].reverse().find((message) => isServerId(message.id)
@@ -590,6 +596,8 @@ export default function ChatScreen({ navigation, route }) {
     const ids = new Set(messageIds.map(Number));
     if (!ids.size) return;
     ids.forEach((id) => goneIdsRef.current.add(id));
+    // Играющее голосовое удалённого сообщения останавливается
+    stopVoiceOf([...ids]);
     setMessages((current) => current.filter((message) => !ids.has(Number(message.id))));
     setInfo((current) => (current?.pinned_messages?.some((item) => ids.has(Number(item.id)))
       ? { ...current, pinned_messages: current.pinned_messages.filter((item) => !ids.has(Number(item.id))) }
@@ -1474,7 +1482,7 @@ export default function ChatScreen({ navigation, route }) {
   const fadeClear = withAlpha(theme.chatBackground, 0);
 
   return (
-    <AudioPlayerProvider>
+    <>
       <View style={s.container}>
         {/* Фон не двигается вместе с клавиатурой */}
         <ChatBackground />
@@ -1742,6 +1750,17 @@ export default function ChatScreen({ navigation, route }) {
             </View>
           )}
 
+          {/* Плеер голосовых — над закреплённым, как в вебе */}
+          {!search.active && !selecting ? (
+            <VoicePlayerBar
+              onOpen={(track) => {
+                if (Number(track.chatId) !== Number(chatId)) return false;
+                jumpToMessage(track.messageId);
+                return true;
+              }}
+            />
+          ) : null}
+
           {!search.active && !selecting && currentPinned ? (
             <PinnedBar pinned={pinned} index={pinnedIndex} onPress={pressPinnedBar} onList={openPinnedList} />
           ) : null}
@@ -1890,7 +1909,7 @@ export default function ChatScreen({ navigation, route }) {
         />
         <VideoViewer uri={video?.uri} onClose={() => setVideo(null)} onShare={() => video && shareMediaItem(video)} />
       </View>
-    </AudioPlayerProvider>
+    </>
   );
 }
 

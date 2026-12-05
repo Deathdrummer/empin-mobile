@@ -1,159 +1,222 @@
-import React, { useEffect, useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import Toast from 'react-native-toast-message';
-import { useAudioPlayerContext } from '../../contexts/AudioPlayerContext';
-import { isCallAudioActive } from '../../services/callAudioState';
-import { prepareMediaPlayback } from '../../services/chatSounds';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { getMediaSpeed, setMediaSpeed, useMediaSpeed } from '../../services/mediaSpeeds';
+import { playVoice, seekVoice, toggleVoice, useVoiceTrackState } from '../../services/voicePlayer';
 import { formatDuration } from '../../utils/chatFormat';
-import { pseudoWaveform, resampleWaveform } from '../../utils/waveform';
+import { barCountFor, nextSpeed, seekShare, speedLabel, trackKey, voiceBars } from '../../utils/voicePlayback';
 
-const BAR_COUNT = 28;
-// Скорости как в Telegram; выбранная запоминается и общая с голосовыми в табеле
-const SPEEDS = [1, 1.5, 2];
+// Обновления позиции общего плеера — 10 раз в секунду; между ними прогресс по волне доезжает плавно
+const PROGRESS_STEP_MS = 120;
 
-const speedLabel = (rate) => `${String(rate).replace('.', ',')}×`;
+/** Ширина плашки: волна из 64 тонких полосок на всю ширину, как в вебе, но в пределах пузыря телефона */
+const usePlateWidth = () => {
+  const { width } = useWindowDimensions();
+  return Math.min(300, Math.max(210, Math.round(width - 116)));
+};
 
-/** Столбики: «волна» записи (новые голосовые) или условный рисунок (старые, без сохранённой «волны») */
-const useBars = (waveform, messageId) => useMemo(
-  () => (waveform?.length ? resampleWaveform(waveform, BAR_COUNT) : pseudoWaveform(messageId, BAR_COUNT)),
-  [waveform, messageId],
+/**
+ * Прогресс 0…1 как ширина в процентах: пока играет, доезжает до новой позиции за время между
+ * обновлениями плеера (плавно, как в вебе); на паузе и при перемотке — сразу.
+ */
+export const useSmoothProgress = (value, smooth) => {
+  const share = useSharedValue(value);
+  useEffect(() => {
+    share.value = smooth ? withTiming(value, { duration: PROGRESS_STEP_MS, easing: Easing.linear }) : value;
+  }, [value, smooth, share]);
+  return useAnimatedStyle(() => ({ width: `${share.value * 100}%` }));
+};
+
+const Bars = ({ bars, color }) => (
+  <View style={styles.bars}>
+    {bars.map((height, index) => (
+      // eslint-disable-next-line react/no-array-index-key
+      <View key={index} style={[styles.bar, { height: 3 + height * 19, backgroundColor: color }]} />
+    ))}
+  </View>
 );
 
+const SpeedChip = ({ rate, color, onPress, disabled }) => (
+  <Pressable
+    onPress={onPress}
+    disabled={disabled || !onPress}
+    hitSlop={8}
+    style={[styles.speed, { borderColor: color }]}
+    accessibilityRole="button"
+    accessibilityLabel={`Скорость ${speedLabel(rate)}`}
+  >
+    <Text style={[styles.speedText, { color }]}>{speedLabel(rate)}</Text>
+  </Pressable>
+);
+
+const changeSpeed = () => {
+  Haptics.selectionAsync().catch(() => {});
+  // От сохранённой скорости, а не показанной: быстрые нажатия не теряют шаг
+  setMediaSpeed('voice', nextSpeed(getMediaSpeed('voice')));
+};
+
+/**
+ * Голосовое в пузыре, как в вебе (VoicePlayer.tsx): play/pause, волна из 64 тонких полосок (сыгранное —
+ * акцентом, плавно), касание или протяжка по волне — перемотка, время, скорость 1×/1,25×/1,5×/2× (видна всегда).
+ * Звук — в общем плеере (services/voicePlayer): пузырь лишь показывает его состояние, если играет он.
+ */
 export const VoiceMessage = ({
-  uri, messageId, waveform, durationSeconds, tint, trackColor, metaColor, onLongPress, disabled = false,
+  uri, messageId, chatId, chatType, author, createdAt, waveform, durationSeconds,
+  tint, trackColor, metaColor, onLongPress, disabled = false,
 }) => {
-  const player = useAudioPlayer({ uri });
-  const status = useAudioPlayerStatus(player);
-  const { registerPlayer, unregisterPlayer, audioPlaybackRate, setAudioPlaybackRate } = useAudioPlayerContext();
-  const bars = useBars(waveform, messageId);
+  const key = trackKey(messageId, uri);
+  const player = useVoiceTrackState(key);
+  const speed = useMediaSpeed('voice');
+  const plateWidth = usePlateWidth();
+  const [waveWidth, setWaveWidth] = useState(0);
+  // Протяжка по волне: доля под пальцем, пока палец не отпущен
+  const [scrub, setScrub] = useState(null);
+  const count = barCountFor(waveWidth);
+  const bars = useMemo(() => voiceBars(waveform, messageId, count), [waveform, messageId, count]);
 
-  useEffect(() => () => unregisterPlayer(uri), [uri, unregisterPlayer]);
+  const track = useMemo(() => ({
+    key, chatId, chatType, messageId, uri, author, createdAt, duration: Number(durationSeconds) || 0,
+  }), [key, chatId, chatType, messageId, uri, author, createdAt, durationSeconds]);
 
-  useEffect(() => {
-    player.shouldCorrectPitch = true;
-  }, [player]);
+  const active = Boolean(player.track);
+  const playing = active && player.playing;
+  // Длительность известна до загрузки файла (сохранена при записи); по файлу — точнее
+  const duration = (active && player.loaded) || Number(durationSeconds) || 0;
+  const position = active ? player.position : 0;
+  const progress = duration ? Math.min(1, position / duration) : 0;
+  const shown = scrub ?? progress;
 
-  useEffect(() => {
-    if (status.didJustFinish) {
-      try {
-        player.pause();
-        player.seekTo(0);
-      } catch {}
-    }
-  }, [status.didJustFinish, player]);
+  // Свежие значения для жестов (обработчики жестов создаются один раз)
+  const latest = useRef({});
+  latest.current = { track, active, duration, waveWidth, onLongPress };
 
-  const toggle = async () => {
-    try {
-      if (status.playing) {
-        player.pause();
-        return;
-      }
-      // Во время звонка аудиосессией владеет разговор
-      if (isCallAudioActive()) {
-        Toast.show({ type: 'info', text1: 'Идёт звонок', text2: 'Послушайте после звонка', position: 'top', visibilityTime: 2500 });
-        return;
-      }
-      registerPlayer(player, uri);
-      // Голосовое слышно и при выключенном звуке iPhone (как в Telegram)
-      await prepareMediaPlayback();
-      player.setPlaybackRate(audioPlaybackRate, 'high');
-      player.play();
-    } catch (error) {
-      console.warn('[Voice] Не удалось воспроизвести:', error?.message ?? error);
-    }
-  };
+  const playedStyle = useSmoothProgress(shown, playing && scrub === null);
 
-  const changeSpeed = () => {
-    const next = SPEEDS.find((speed) => speed > audioPlaybackRate) ?? SPEEDS[0];
-    Haptics.selectionAsync().catch(() => {});
-    setAudioPlaybackRate(next);
-    // setPlaybackRate может сам запустить воспроизведение (expo-audio) — на паузе возвращаем паузу
-    const wasPlaying = status.playing;
-    player.setPlaybackRate(next, 'high');
-    if (!wasPlaying) {
-      try {
-        player.pause();
-      } catch {}
-    }
-  };
+  const gesture = useMemo(() => {
+    const shareAt = (x) => seekShare(x, latest.current.waveWidth);
+    const seekAt = (x) => {
+      const { track: current, active: isActive, duration: total } = latest.current;
+      if (!total) return;
+      const seconds = shareAt(x) * total;
+      if (isActive) seekVoice(seconds);
+      else playVoice(current, seconds);
+    };
+    const tap = Gesture.Tap()
+      .runOnJS(true)
+      .enabled(!disabled)
+      .maxDuration(260)
+      .maxDistance(10)
+      .onEnd((event, success) => {
+        if (success) seekAt(event.x);
+      });
+    const pan = Gesture.Pan()
+      .runOnJS(true)
+      .enabled(!disabled)
+      .activeOffsetX([-6, 6])
+      .failOffsetY([-10, 10])
+      .onStart((event) => setScrub(shareAt(event.x)))
+      .onUpdate((event) => setScrub(shareAt(event.x)))
+      .onEnd((event) => seekAt(event.x))
+      .onFinalize(() => setScrub(null));
+    // Долгое нажатие по волне — меню сообщения, как по остальному пузырю
+    const hold = Gesture.LongPress()
+      .runOnJS(true)
+      .enabled(!disabled)
+      .minDuration(280)
+      .onStart(() => latest.current.onLongPress?.());
+    return Gesture.Exclusive(pan, hold, tap);
+  }, [disabled]);
 
-  // Длительность известна сразу (сохранена при записи), до загрузки файла
-  const duration = status.duration || durationSeconds || 0;
-  const progress = status.duration ? Math.min(1, (status.currentTime || 0) / status.duration) : 0;
-  const active = status.playing || progress > 0;
-  const shown = active ? status.currentTime : duration;
+  const accessibilityActions = active && duration ? [{ name: 'increment' }, { name: 'decrement' }] : undefined;
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { minWidth: plateWidth }]}>
       <Pressable
-        onPress={toggle}
+        onPress={() => toggleVoice(track)}
         onLongPress={onLongPress}
         delayLongPress={280}
         disabled={disabled}
         style={[styles.button, { backgroundColor: tint }]}
         accessibilityRole="button"
-        accessibilityLabel={status.playing ? 'Пауза' : 'Воспроизвести голосовое сообщение'}
+        accessibilityLabel={playing ? 'Пауза' : 'Воспроизвести голосовое сообщение'}
       >
-        <Ionicons name={status.playing ? 'pause' : 'play'} size={20} color="#FFFFFF" style={!status.playing && styles.playIcon} />
+        <Ionicons name={playing ? 'pause' : 'play'} size={20} color="#FFFFFF" style={!playing && styles.playIcon} />
       </Pressable>
       <View style={styles.body}>
-        <View style={styles.wave}>
-          {bars.map((height, index) => (
-            <View
-              key={index}
-              style={[
-                styles.bar,
-                { height: 3 + height * 19, backgroundColor: index / BAR_COUNT <= progress && active ? tint : trackColor },
-              ]}
-            />
-          ))}
-        </View>
+        <GestureDetector gesture={gesture}>
+          {/* Касания волны — перемотка: пузырь их не получает (иначе двойное касание ставило бы реакцию) */}
+          <View
+            style={styles.wave}
+            onLayout={(event) => setWaveWidth(event.nativeEvent.layout.width)}
+            onStartShouldSetResponder={() => !disabled}
+            accessible
+            accessibilityRole="adjustable"
+            accessibilityLabel="Перемотка"
+            accessibilityValue={duration ? { min: 0, max: Math.round(duration), now: Math.round(position) } : undefined}
+            accessibilityActions={accessibilityActions}
+            onAccessibilityAction={(event) => seekVoice(position + (event.nativeEvent.actionName === 'increment' ? 5 : -5))}
+          >
+            <Bars bars={bars} color={trackColor} />
+            {active || scrub !== null ? (
+              <Animated.View pointerEvents="none" style={[styles.played, playedStyle]}>
+                <View style={{ width: waveWidth, height: '100%' }}>
+                  <Bars bars={bars} color={tint} />
+                </View>
+              </Animated.View>
+            ) : null}
+          </View>
+        </GestureDetector>
         <View style={styles.footer}>
-          <Text style={[styles.time, { color: metaColor }]}>{duration ? formatDuration(shown) : 'Голосовое'}</Text>
-          {/* Скорость — пока голосовое слушают, как в Telegram */}
-          {active && !disabled ? (
-            <Pressable onPress={changeSpeed} hitSlop={8} style={[styles.speed, { borderColor: metaColor }]} accessibilityLabel={`Скорость ${speedLabel(audioPlaybackRate)}`}>
-              <Text style={[styles.speedText, { color: metaColor }]}>{speedLabel(audioPlaybackRate)}</Text>
-            </Pressable>
-          ) : null}
+          <Text style={[styles.time, { color: metaColor }]}>
+            {duration ? formatDuration(active || scrub !== null ? shown * duration : duration) : 'Голосовое'}
+          </Text>
+          <SpeedChip rate={speed} color={metaColor} onPress={changeSpeed} disabled={disabled} />
         </View>
       </View>
     </View>
   );
 };
 
-/** Голосовое в меню сообщения: тот же вид, без плеера (второй плеер того же файла не нужен) */
+/** Голосовое в меню сообщения: тот же вид, без плеера и жестов */
 export const VoiceMessagePreview = ({ messageId, waveform, durationSeconds, tint, trackColor, metaColor }) => {
-  const bars = useBars(waveform, messageId);
+  const plateWidth = usePlateWidth();
+  const speed = useMediaSpeed('voice');
+  const [waveWidth, setWaveWidth] = useState(0);
+  const count = barCountFor(waveWidth);
+  const bars = useMemo(() => voiceBars(waveform, messageId, count), [waveform, messageId, count]);
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { minWidth: plateWidth }]}>
       <View style={[styles.button, { backgroundColor: tint }]}>
         <Ionicons name="play" size={20} color="#FFFFFF" style={styles.playIcon} />
       </View>
       <View style={styles.body}>
-        <View style={styles.wave}>
-          {bars.map((height, index) => (
-            <View key={index} style={[styles.bar, { height: 3 + height * 19, backgroundColor: trackColor }]} />
-          ))}
+        <View style={styles.wave} onLayout={(event) => setWaveWidth(event.nativeEvent.layout.width)}>
+          <Bars bars={bars} color={trackColor} />
         </View>
-        {durationSeconds ? <Text style={[styles.time, { color: metaColor }]}>{formatDuration(durationSeconds)}</Text> : null}
+        <View style={styles.footer}>
+          <Text style={[styles.time, { color: metaColor }]}>{durationSeconds ? formatDuration(durationSeconds) : 'Голосовое'}</Text>
+          <SpeedChip rate={speed} color={metaColor} />
+        </View>
       </View>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: { flexDirection: 'row', alignItems: 'center', gap: 10, minWidth: 210, paddingVertical: 2 },
+  container: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 2 },
   button: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   playIcon: { marginLeft: 3 },
   body: { flex: 1 },
-  wave: { flexDirection: 'row', alignItems: 'center', gap: 2, height: 24 },
-  bar: { width: 3, borderRadius: 2 },
-  footer: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 },
-  time: { fontSize: 11 },
-  speed: { borderWidth: 1, borderRadius: 7, paddingHorizontal: 4, paddingVertical: 0 },
+  wave: { height: 24 },
+  bars: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  bar: { width: 2, borderRadius: 1 },
+  played: { position: 'absolute', left: 0, top: 0, bottom: 0, overflow: 'hidden' },
+  footer: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 2 },
+  time: { fontSize: 11, fontVariant: ['tabular-nums'] },
+  // Постоянная ширина под «1,25×»: подпись не прыгает при смене скорости
+  speed: { width: 38, alignItems: 'center', borderWidth: 1, borderRadius: 7, paddingVertical: 0 },
   speedText: { fontSize: 10, fontWeight: '700' },
 });

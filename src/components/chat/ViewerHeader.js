@@ -9,7 +9,8 @@ const EDGE = 24;
 /**
  * Шапка полноэкранного просмотра фото и видео: счётчик и кнопки с отступом от безопасной зоны —
  * на iPhone с Dynamic Island кнопки не уходят в скруглённый угол экрана.
- * actions — дополнительные кнопки слева от «Закрыть»: [{ key, icon, label, onPress }].
+ * actions — дополнительные кнопки слева от «Закрыть»: [{ key, icon, label, onPress }];
+ * вместо значка может быть подпись text (скорость видео «1,5×»).
  */
 export const ViewerHeader = ({ title, onClose, actions = [] }) => {
   const insets = useSafeAreaInsets();
@@ -29,8 +30,16 @@ export const ViewerHeader = ({ title, onClose, actions = [] }) => {
       <Text style={styles.title} numberOfLines={1}>{title || ''}</Text>
       <View style={styles.actions}>
         {actions.map((action) => (
-          <Pressable key={action.key} onPress={action.onPress} hitSlop={8} style={styles.button} accessibilityLabel={action.label}>
-            <Ionicons name={action.icon} size={22} color="#FFFFFF" />
+          <Pressable
+            key={action.key}
+            onPress={action.onPress}
+            hitSlop={8}
+            style={[styles.button, action.text ? styles.textButton : null]}
+            accessibilityLabel={action.label}
+          >
+            {action.text
+              ? <Text style={styles.buttonText}>{action.text}</Text>
+              : <Ionicons name={action.icon} size={22} color="#FFFFFF" />}
           </Pressable>
         ))}
         <Pressable onPress={onClose} hitSlop={8} style={styles.button} accessibilityLabel="Закрыть">
@@ -53,4 +62,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  // Постоянная ширина под «1,25×»
+  textButton: { width: 56 },
+  buttonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
 });

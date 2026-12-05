@@ -34,6 +34,10 @@ import { disconnectPusher } from './src/services/pusher';
 import { useAppStatePermissions } from './src/hooks/useAppStatePermissions';
 import { requestCallPermissions } from './src/utils/requestCallPermissions';
 import { CallProvider } from './src/contexts/CallContext';
+import { AudioPlayerProvider } from './src/contexts/AudioPlayerContext';
+import { VoicePlayerOverlay } from './src/components/chat/VoicePlayerBar';
+import { resetVoicePlayer } from './src/services/voicePlayer';
+import { resetMediaSpeedsSync } from './src/services/mediaSpeeds';
 import { useMessengerSync } from './src/hooks/useMessengerSync';
 import { navigationRef } from './src/services/navigationRef';
 import { GlobalCallModal } from './src/components/messenger/GlobalCallModal';
@@ -85,6 +89,9 @@ export default function App() {
   useMessengerSync(isLoggedIn);
 
   const clearSession = useCallback(async ({ notifyServer = false } = {}) => {
+    // Голосовое прежнего сотрудника не звучит на экране входа; его неотправленная скорость не уходит от имени следующего
+    resetVoicePlayer();
+    resetMediaSpeedsSync();
     try {
       if (notifyServer) {
         await Promise.allSettled([
@@ -183,7 +190,8 @@ export default function App() {
         <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
         <ActionSheetProvider>
           <CallProvider isLoggedIn={isLoggedIn}>
-            <>
+            {/* Один плеер голосовых и скорости медиа на всё приложение */}
+            <AudioPlayerProvider isLoggedIn={isLoggedIn}>
               {/* На iPhone строка состояния видна (иначе содержимое заходит под «чёлку»), на Android — во весь экран */}
               <StatusBar hidden={STATUS_BAR_HIDDEN} barStyle={theme.statusBar} />
               <View style={[styles.appContainer, { backgroundColor: theme.background }]}>
@@ -210,11 +218,13 @@ export default function App() {
                 ) : (
                   <LoginScreen onLoginSuccess={handleLoginSuccess} />
                 )}
+                {/* Полоска плеера голосовых поверх экранов без своей полоски */}
+                {isLoggedIn && <VoicePlayerOverlay />}
                 <Toast />
                 {isLoggedIn && <GlobalCallModal />}
                 <IncomingShare isLoggedIn={isLoggedIn} />
               </View>
-            </>
+            </AudioPlayerProvider>
           </CallProvider>
         </ActionSheetProvider>
         </KeyboardProvider>

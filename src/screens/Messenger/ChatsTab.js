@@ -29,6 +29,7 @@ import { useTabBarHeight } from '../../components/TabBar';
 import { ChatAvatar } from '../../components/chat/ChatAvatar';
 import { TypingDots } from '../../components/chat/TypingDots';
 import { PinIcon } from '../../components/chat/PinIcon';
+import { VoicePlayerBar } from '../../components/chat/VoicePlayerBar';
 import { formatListTime, fullName, plural } from '../../utils/chatFormat';
 import NewChatModal from './NewChatModal';
 import { plainText } from '../../utils/richText';
@@ -614,6 +615,9 @@ export default function ChatsTab({ archive: archiveMode = false }) {
           <Ionicons name="create-outline" size={25} color={theme.text} />
         </TouchableOpacity>
       </View>
+
+      {/* Плеер голосовых, пока играет или на паузе — как в вебе в разделе «Чаты» */}
+      <VoicePlayerBar variant="plain" />
 
       <View style={s.search}>
         <Ionicons name="search" size={18} color={theme.textMuted} />

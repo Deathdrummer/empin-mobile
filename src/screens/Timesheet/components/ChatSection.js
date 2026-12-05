@@ -35,6 +35,7 @@ import { restoreStatusBar } from '../../../utils/statusBar';
 import { RichText } from '../../../components/chat/RichText';
 import { plainText } from '../../../utils/richText';
 import { groupTaskReactions } from '../../../utils/taskReactions';
+import { pauseVoice } from '../../../services/voicePlayer';
 
 // Константы для расчета позиции меню
 const EMOJI_PICKER_HEIGHT = 60; // Высота блока реакций
@@ -541,7 +542,8 @@ export const ChatSection = ({
       // Кнопку уже отпустили (быстрое касание) — не записываем: ничего не происходит
       if (releasedRef.current) return;
 
-      // Подготавливаем и запускаем запись
+      // Подготавливаем и запускаем запись; играющее голосовое — на паузу, иначе оно попало бы в запись
+      pauseVoice();
       // На iOS без этого режима expo-audio отказывается записывать (RecordingDisabledException)
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
       await audioRecorder.prepareToRecordAsync();

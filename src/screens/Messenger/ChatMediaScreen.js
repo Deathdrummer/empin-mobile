@@ -19,7 +19,6 @@ import Toast from 'react-native-toast-message';
 import { messengerAPI } from '../../services/api';
 import { openDocument } from '../../services/openDocument';
 import { shareMediaItem } from '../../services/messageShare';
-import { AudioPlayerProvider } from '../../contexts/AudioPlayerContext';
 import { useTheme } from '../../theme';
 import { normalizeMedia } from '../../components/chat/MessageBubble';
 import { CachedImage, cachedFileUri } from '../../components/ui/CachedImage';
@@ -203,6 +202,10 @@ export default function ChatMediaScreen({ navigation, route }) {
         <VoiceMessage
           uri={item.media.uri}
           messageId={item.message_id}
+          chatId={chatId}
+          chatType={chatType}
+          author={item.from?.name || 'Без имени'}
+          createdAt={item.created_at}
           waveform={item.media.waveform}
           durationSeconds={item.media.duration}
           tint={theme.accent}
@@ -244,7 +247,7 @@ export default function ChatMediaScreen({ navigation, route }) {
   const emptyText = TABS.find((entry) => entry.key === tab)?.empty;
 
   return (
-    <AudioPlayerProvider>
+    <>
       <SafeAreaView style={s.container} edges={['top']}>
         <View style={s.topBar}>
           <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={s.back} accessibilityLabel="Назад">
@@ -330,7 +333,7 @@ export default function ChatMediaScreen({ navigation, route }) {
         />
         <VideoViewer uri={video?.media?.uri} onClose={() => setVideo(null)} onShare={() => video && shareMediaItem(video.media)} />
       </SafeAreaView>
-    </AudioPlayerProvider>
+    </>
   );
 }
 

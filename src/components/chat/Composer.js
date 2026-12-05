@@ -25,6 +25,7 @@ import { formatDuration, fullName, shortName } from '../../utils/chatFormat';
 import { AttachmentSheet, takePhoto } from './AttachmentSheet';
 import { Avatar } from './Avatar';
 import { GlassView } from '../ui/GlassView';
+import { pauseVoice } from '../../services/voicePlayer';
 
 // Подложка элемента в «плавающем» режиме — отдельное стекло (как в Telegram), иначе обычный View
 const GlassSurface = (props) => <GlassView lite {...props} />;
@@ -238,6 +239,8 @@ export const Composer = ({
     // Палец уже отпущен (быстрое касание) — не записываем вовсе: без отклика, мигания и сообщений
     if (releaseRequestedRef.current) return false;
 
+    // Играющее голосовое — на паузу, иначе оно попало бы в запись
+    pauseVoice();
     // На iOS без этого режима expo-audio отказывается записывать (RecordingDisabledException)
     await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
     await recorder.prepareToRecordAsync();

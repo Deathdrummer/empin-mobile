@@ -6,6 +6,7 @@ import { VideoView, useVideoPlayer } from 'expo-video';
 import ImageViewing from 'react-native-image-viewing';
 import { ViewerHeader } from '../../../components/chat/ViewerHeader';
 import { useAudioPlayerContext } from '../../../contexts/AudioPlayerContext';
+import { pauseVoice } from '../../../services/voicePlayer';
 import { useTheme } from '../../../theme';
 
 const GAP = 2; // Промежуток между картинками
@@ -105,6 +106,11 @@ const FullscreenVideo = ({ uri }) => {
     // Включаем сохранение pitch при изменении скорости
     player.preservesPitch = true;
   });
+
+  // Видео и голосовое одновременно не звучат
+  React.useEffect(() => {
+    pauseVoice();
+  }, []);
 
   // Применяем глобальную скорость к плееру при загрузке
   React.useEffect(() => {
