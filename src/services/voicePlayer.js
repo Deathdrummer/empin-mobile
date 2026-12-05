@@ -1,11 +1,14 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import { createAudioPlayer } from 'expo-audio';
+import { Platform } from 'react-native';
+import { createAudioPlayer, setIsAudioActiveAsync } from 'expo-audio';
 import Toast from 'react-native-toast-message';
 import { isCallAudioActive, onCallAudioChange } from './callAudioState';
 import { prepareMediaPlayback, setVoicePlayingCheck } from './chatSounds';
 import { getMediaSpeed, subscribeMediaSpeeds } from './mediaSpeeds';
 import { subscribeMessengerEvents } from './messengerStore';
-import { removedMessageIds, stepAction, tracksOf } from '../utils/voicePlayback';
+import {
+  canReleaseAudioSession, isRemovedTrack, pendingSeekReady, removedMessageIds, seekNow, stepAction, tracksOf,
+} from '../utils/voicePlayback';
 
 /**
  * Один плеер голосовых на всё приложение (как playerStore веба): звук живёт здесь, а не в сообщении, —
@@ -35,6 +38,9 @@ const listeners = new Set();
 const playlists = new Map();
 // Плеер вне общего (голосовые табеля): одновременно звучит что-то одно
 let external = null;
+// iPhone: аудиосессия отпускается чуть позже паузы — сразу следом могут включить снова
+const RELEASE_SESSION_MS = 100;
+let releaseTimer = null;
 
 const set = (patch) => {
   state = { ...state, ...patch };
@@ -50,11 +56,18 @@ const releasePlayer = () => {
   statusSubscription?.remove();
   statusSubscription = null;
   if (player) {
-    try {
-      player.pause();
-    } catch {}
+    // Во время звонка pause() не нужен: освобождение ниже глушит звук и аудиосессию разговора не трогает
+    if (!isCallAudioActive()) {
+      try {
+        player.pause();
+      } catch {}
+    }
     try {
       player.remove();
+    } catch {}
+    // Освободить сразу: иначе плеер (на Android — ExoPlayer с декодером и опросом статуса) жил бы до сборки мусора
+    try {
+      player.release();
     } catch {}
   }
   player = null;
@@ -63,6 +76,24 @@ const releasePlayer = () => {
   pendingSeek = null;
 };
 
+// Готов ли файл в плеере сейчас (свойство самого плеера, а не пришедшего статуса)
+const playerLoaded = () => {
+  try {
+    return Boolean(player?.isLoaded);
+  } catch {
+    return false;
+  }
+};
+const playerTime = () => {
+  try {
+    return Number(player?.currentTime) || 0;
+  } catch {
+    return 0;
+  }
+};
+// iPhone не перематывает неготовый файл (исключение и падение) — перемотка ждёт готовности
+const canSeekNow = () => seekNow(Platform.OS, playerLoaded());
+
 const onStatus = (status) => {
   const { track } = state;
   if (!track) return;
@@ -70,11 +101,12 @@ const onStatus = (status) => {
   if (status.playing) armedKey = track.key;
   if (Number.isFinite(status.currentTime)) patch.position = status.currentTime;
   if (Number.isFinite(status.duration) && status.duration > 0) patch.loaded = status.duration;
-  if (pendingSeek !== null && status.isLoaded) {
+  if (pendingSeek !== null && player && pendingSeekReady(Platform.OS, status.isLoaded, playerLoaded())) {
     const target = pendingSeek;
     pendingSeek = null;
-    if (Math.abs((status.currentTime || 0) - target) > 0.5) {
-      player?.seekTo(target).catch(() => {});
+    const current = Platform.OS === 'ios' ? playerTime() : (status.currentTime || 0);
+    if (Math.abs(current - target) > 0.5) {
+      player.seekTo(target).catch(() => {});
       patch.position = target;
     }
   }
@@ -92,7 +124,9 @@ const ensurePlayer = (uri) => {
     player.replace({ uri });
     return player;
   }
-  player = createAudioPlayer({ uri }, { updateInterval: UPDATE_MS });
+  // keepAudioSessionActive: пауза не выключает аудиосессию iPhone сама (через 0,1 с она выключила бы и уже
+  // начавшуюся запись или звонок) — отпускаем её сами, когда ничего не звучит (releaseAudioSession)
+  player = createAudioPlayer({ uri }, { updateInterval: UPDATE_MS, keepAudioSessionActive: true });
   player.shouldCorrectPitch = true;
   statusSubscription = player.addListener('playbackStatusUpdate', onStatus);
   return player;
@@ -105,6 +139,46 @@ const pauseExternal = () => {
     // Плеер табеля уже освобождён (экран закрыт)
   }
 };
+
+const externalPlaying = () => {
+  try {
+    return Boolean(external?.player?.playing);
+  } catch {
+    return false;
+  }
+};
+
+const cancelSessionRelease = () => {
+  clearTimeout(releaseTimer);
+  releaseTimer = null;
+};
+
+/**
+ * iPhone: отпустить аудиосессию после паузы, конца или «✕» (музыка других приложений продолжается), если за
+ * это время ничего не включили. Плеер табеля зовёт то же после своей паузы
+ */
+export const releaseAudioSession = () => {
+  if (Platform.OS !== 'ios') return;
+  cancelSessionRelease();
+  releaseTimer = setTimeout(() => {
+    releaseTimer = null;
+    const free = canReleaseAudioSession({
+      os: Platform.OS,
+      inCall: isCallAudioActive(),
+      voicePlaying: Boolean(state.playing || (player && playerPlaying())),
+      externalPlaying: externalPlaying(),
+    });
+    if (free) setIsAudioActiveAsync(false).catch(() => {});
+  }, RELEASE_SESSION_MS);
+};
+
+function playerPlaying() {
+  try {
+    return Boolean(player?.playing);
+  } catch {
+    return false;
+  }
+}
 
 const pausePlayer = () => {
   if (!player) return;
@@ -134,6 +208,7 @@ export const playVoice = async (track, from) => {
   // Полные сведения о треке (чат, его название) — из ленты, если она их знает
   const full = playlistOf(track).find((item) => item.key === track.key) ?? track;
   const token = ++playToken;
+  cancelSessionRelease();
   pauseExternal();
   const fresh = loadedKey !== full.key;
   try {
@@ -150,8 +225,17 @@ export const playVoice = async (track, from) => {
     // Голосовое слышно и при выключенном звуке iPhone (как в Telegram)
     await prepareMediaPlayback();
     if (token !== playToken || !player) return;
+    // Звонок начался, пока готовился звук: его пауза уже прошла — поверх разговора не включаем
+    if (isCallAudioActive()) {
+      set({ playing: false });
+      return;
+    }
     player.setPlaybackRate(getMediaSpeed('voice'), 'high');
-    if (from !== undefined && from !== null) player.seekTo(Math.max(0, from)).catch(() => {});
+    if (from !== undefined && from !== null) {
+      const target = Math.max(0, from);
+      if (canSeekNow()) player.seekTo(target).catch(() => {});
+      else pendingSeek = target;
+    }
     player.play();
     set({ playing: true });
   } catch (error) {
@@ -162,14 +246,20 @@ export const playVoice = async (track, from) => {
 
 /** Пузырь и ⏯ полоски: играет это — пауза, иначе — играть */
 export const toggleVoice = (track) => {
-  if (state.track?.key === track?.key && state.playing) pausePlayer();
-  else playVoice(track);
+  if (state.track?.key === track?.key && state.playing) {
+    pausePlayer();
+    releaseAudioSession();
+  } else {
+    playVoice(track);
+  }
 };
 
 /** Пауза: открыли видео, начали запись, включили голосовое табеля */
 export const pauseVoice = () => {
   // Во время звонка аудиосессию не трогаем (голосовое и так стоит: пауза — в начале звонка)
   if (isCallAudioActive()) return;
+  // Сессия остаётся включённой: следом её берёт запись или видео
+  cancelSessionRelease();
   pausePlayer();
   pauseExternal();
 };
@@ -178,7 +268,8 @@ export const seekVoice = (seconds) => {
   if (!player || !state.track) return;
   const target = Math.max(0, Number(seconds) || 0);
   finishedKey = null;
-  player.seekTo(target).catch(() => {});
+  if (canSeekNow()) player.seekTo(target).catch(() => {});
+  else pendingSeek = target;
   set({ position: target });
 };
 
@@ -203,15 +294,19 @@ function onEnded(track) {
     player?.seekTo(0).catch(() => {});
   } catch {}
   set({ playing: false, position: 0 });
+  releaseAudioSession();
 }
 
 /** «✕» на полоске, удалили играющее сообщение, выход из аккаунта: стоп, полоска уходит */
 export const stopVoice = () => {
   playToken += 1;
+  // Стоявшее на паузе сессию уже отпустило (или её держит запись) — отпускаем, только если звучало
+  const wasPlaying = Boolean(state.playing || playerPlaying());
   releasePlayer();
   finishedKey = null;
   state = IDLE;
   listeners.forEach((listener) => listener());
+  if (wasPlaying) releaseAudioSession();
 };
 
 /** Выход из аккаунта: звук и ленты прежнего сотрудника не остаются */
@@ -243,16 +338,20 @@ export const useVoicePlaylist = (chatId, messages, { mediaOf, authorOf, chatType
   }, [chatId, messages, mediaOf, authorOf, chatType, title]);
 };
 
-/** Удалили на этом телефоне (у всех или у меня): играющее голосовое этих сообщений останавливается */
-export const stopVoiceOf = (messageIds) => {
+/**
+ * Удалили (у всех или у меня) сообщения чата chatId: играющее голосовое этих сообщений останавливается. Номера
+ * сообщений разных чатов пересекаются (чат объекта — своя таблица), поэтому сравниваются вместе с чатом
+ */
+export const stopVoiceOf = (messageIds, chatId = null) => {
   const ids = new Set((messageIds || []).map(Number));
   if (!ids.size) return;
-  playlists.forEach((list, chatId) => {
-    if (list.some((track) => ids.has(Number(track.messageId)))) {
-      playlists.set(chatId, list.filter((track) => !ids.has(Number(track.messageId))));
+  const gone = (track) => isRemovedTrack(track, chatId, ids);
+  playlists.forEach((list, key) => {
+    if ((chatId == null || Number(key) === Number(chatId)) && list.some(gone)) {
+      playlists.set(key, list.filter((track) => !gone(track)));
     }
   });
-  if (state.track && ids.has(Number(state.track.messageId))) stopVoice();
+  if (state.track && gone(state.track)) stopVoice();
 };
 
 /**
@@ -260,6 +359,7 @@ export const stopVoiceOf = (messageIds) => {
  * Повторная регистрация того же id ничего не останавливает.
  */
 export const registerExternalPlayer = (externalPlayer, id) => {
+  cancelSessionRelease();
   if (external && external.id !== id) {
     try {
       external.player.pause();
@@ -291,8 +391,8 @@ subscribeMediaSpeeds(() => {
 
 // Сообщение удалили у всех или «у меня» на другом устройстве
 subscribeMessengerEvents((name, data) => {
-  const ids = removedMessageIds(name, data);
-  if (ids.length) stopVoiceOf(ids);
+  const { chatId, ids } = removedMessageIds(name, data);
+  if (ids.length) stopVoiceOf(ids, chatId);
 });
 
 // Звук отправки не переключает аудиосессию iPhone в «тихий» режим, пока играет голосовое

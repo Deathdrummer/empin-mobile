@@ -145,9 +145,37 @@ export const whenLabel = (value, now = new Date()) => {
   return `${label} в ${formatMessageTime(date)}`;
 };
 
-/** Какие сообщения пропали по событию (удалено у всех или «у меня» на другом устройстве) */
+/**
+ * Какие сообщения какого чата пропали по событию (удалено у всех или «у меня» на другом устройстве). Номера
+ * сообщений чата объекта и остальных чатов — из разных таблиц и пересекаются: без чата сравнивать нельзя
+ */
 export const removedMessageIds = (name, data) => {
-  if (name === 'message.deleted' && data?.message_id != null) return [Number(data.message_id)];
-  if (name === 'messages.hidden') return (data?.message_ids || []).map(Number);
-  return [];
+  const chatId = data?.chat_id != null ? Number(data.chat_id) : null;
+  if (name === 'message.deleted' && data?.message_id != null) return { chatId, ids: [Number(data.message_id)] };
+  if (name === 'messages.hidden') return { chatId, ids: (data?.message_ids || []).map(Number) };
+  return { chatId, ids: [] };
 };
+
+/** Трек из пропавших сообщений: тот же номер и тот же чат (чат неизвестен — только номер) */
+export const isRemovedTrack = (track, chatId, ids) => ids.has(Number(track?.messageId))
+  && (chatId == null || track?.chatId == null || Number(track.chatId) === Number(chatId));
+
+/**
+ * Перемотать сейчас или отложить до готовности файла: iPhone (AVPlayerItem) не перематывает неготовый файл —
+ * исключение и падение приложения; Android перематывает и до готовности (его isLoaded ложен и при буферизации)
+ */
+export const seekNow = (os, playerLoaded) => os !== 'ios' || Boolean(playerLoaded);
+
+/**
+ * Отложенную перемотку — применить по статусу: на iPhone — когда готов сам плеер (статус мог прийти ещё от
+ * прежнего файла), на Android — когда загружен файл из статуса
+ */
+export const pendingSeekReady = (os, statusLoaded, playerLoaded) => (os === 'ios' ? Boolean(playerLoaded) : Boolean(statusLoaded));
+
+/**
+ * iPhone: аудиосессию после паузы, конца или «✕» отпускаем сами (музыка других приложений продолжается) — если
+ * ничего не звучит и не идёт звонок. Плееры для этого созданы с keepAudioSessionActive: иначе их pause() через
+ * 0,1 с выключал бы сессию и уже начавшейся записи, и разговора. Android сессию так не держит
+ */
+export const canReleaseAudioSession = ({ os, inCall, voicePlaying, externalPlaying }) => os === 'ios'
+  && !inCall && !voicePlaying && !externalPlaying;

@@ -7,6 +7,7 @@ import Slider from '@react-native-community/slider';
 import Toast from 'react-native-toast-message';
 import { useAudioPlayerContext } from '../../../contexts/AudioPlayerContext';
 import { isCallAudioActive } from '../../../services/callAudioState';
+import { releaseAudioSession } from '../../../services/voicePlayer';
 import { useTheme, useThemedStyles } from '../../../theme';
 
 // Форматирование времени в формат mm:ss
@@ -27,7 +28,9 @@ const removeFileExtension = (fileName) => {
 export const AudioPlayer = ({ audioUri, fileName }) => {
   const theme = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const player = useAudioPlayer({ uri: audioUri });
+  // keepAudioSessionActive: пауза (в том числе перед записью голосового) не выключает аудиосессию iPhone сама —
+  // через 0,1 с она выключила бы уже начавшуюся запись. После своей паузы сессию отпускает releaseAudioSession
+  const player = useAudioPlayer({ uri: audioUri }, { keepAudioSessionActive: true });
   const status = useAudioPlayerStatus(player);
   const { registerPlayer, unregisterPlayer, audioPlaybackRate, setAudioPlaybackRate, isLoaded } = useAudioPlayerContext();
 
@@ -62,6 +65,7 @@ export const AudioPlayer = ({ audioUri, fileName }) => {
       try {
         player.pause();
       } catch {}
+      releaseAudioSession();
     }, 100);
     return () => clearTimeout(timer);
   }, [player]);
@@ -78,12 +82,14 @@ export const AudioPlayer = ({ audioUri, fileName }) => {
     if (status.didJustFinish) {
       player.pause();
       player.seekTo(0);
+      releaseAudioSession();
     }
   }, [status.didJustFinish, player]);
 
   const handlePlayPause = () => {
     if (status.playing) {
       player.pause();
+      releaseAudioSession();
     } else {
       if (isCallAudioActive()) {
         Toast.show({
@@ -133,6 +139,7 @@ export const AudioPlayer = ({ audioUri, fileName }) => {
     // Восстанавливаем состояние воспроизведения
     if (!wasPlaying && status.playing) {
       player.pause();
+      releaseAudioSession();
     }
   };
 
