@@ -396,6 +396,12 @@ export const messengerAPI = {
     return response.data;
   },
 
+  // Порядок закреплённых: первый в chatIds — верхний. С таймаутом: зависший запрос не держит список
+  pinOrder: async (chatIds) => {
+    const response = await api.post('/messenger/chat/pin-order', { chat_ids: chatIds }, { timeout: MESSAGE_REFRESH_TIMEOUT_MS });
+    return response.data;
+  },
+
   muteChat: async (chatId, muted) => {
     const response = await api.post('/messenger/chat/mute', { chat_id: chatId, muted });
     return response.data;

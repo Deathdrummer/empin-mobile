@@ -33,6 +33,9 @@ import { formatListTime, fullName, plural } from '../../utils/chatFormat';
 import NewChatModal from './NewChatModal';
 import { plainText } from '../../utils/richText';
 import { createLoadQueue } from '../../utils/loadQueue';
+import { SAVED_STUB_ID, canReorderPinned, withSavedStub } from '../../utils/pinnedOrder';
+import { swipeActions } from '../../utils/chatRowActions';
+import { PinDragCell, PinDragProvider, PinDragRow, usePinOrderSync, usePinnedDrag } from './PinnedChatsDrag';
 
 // Запасное обновление, если Pusher недоступен: события реального времени обновляют список сразу
 const FALLBACK_REFRESH_MS = 30000;
@@ -87,13 +90,18 @@ export default function ChatsTab({ archive: archiveMode = false }) {
   const [search, setSearch] = useState({ loading: false, chats: [], messages: [] });
   const reloadTimerRef = useRef(null);
   const openRowRef = useRef(null);
+  // Порядок закреплённых: на сервер по одному запросу; пока тянут строку или он сохраняется — список не перечитывается
+  const pinSync = usePinOrderSync({ setChats, reload: () => reloadSoon() });
 
   // Вызов во время загрузки не теряется: её ответ мог не застать изменение (закрепление в вебе, своё смахивание) —
   // после неё список загружается ещё раз
   const loadChats = useMemo(() => createLoadQueue(async () => {
+    if (pinSync.deferReload()) return;
+    const ticket = pinSync.ticket();
     try {
       const data = await messengerAPI.getChats();
-      setChats(data.chats || []);
+      // Загрузка, начатая до перестановки закреплённых, могла вернуть прежний порядок — тогда перечитается
+      if (pinSync.accept(ticket, data.chats || [])) setChats(data.chats || []);
       setTotalUnread(data.total_unread);
     } catch (error) {
       console.warn('[Messenger] Не удалось загрузить чаты:', error?.message ?? error);
@@ -101,7 +109,13 @@ export default function ChatsTab({ archive: archiveMode = false }) {
       setLoading(false);
       setRefreshing(false);
     }
-  }), []);
+  }), [pinSync]);
+
+  // Несколько просьб подряд — одна загрузка
+  const reloadSoon = useCallback(() => {
+    clearTimeout(reloadTimerRef.current);
+    reloadTimerRef.current = setTimeout(loadChats, 300);
+  }, [loadChats]);
 
   // Возврат на экран (в том числе из переписки) — свежие непрочитанные и превью
   useFocusEffect(useCallback(() => {
@@ -183,7 +197,10 @@ export default function ChatsTab({ archive: archiveMode = false }) {
   const unreadChats = useMemo(() => chats.filter((chat) => chat.unread_count > 0 && !chat.archived).length, [chats]);
   const archivedChats = useMemo(() => chats.filter((chat) => chat.archived), [chats]);
 
-  const visibleChats = useMemo(() => chats.filter((chat) => {
+  // «Избранное» в списке всегда, как в вебе: пока сервер его не отдаёт — заглушка под закреплёнными
+  const listChats = useMemo(() => withSavedStub(chats), [chats]);
+
+  const visibleChats = useMemo(() => listChats.filter((chat) => {
     if (archiveMode) return chat.archived;
     if (chat.archived) return false;
     if (folder === 'all') return true;
@@ -192,16 +209,26 @@ export default function ChatsTab({ archive: archiveMode = false }) {
     // «Избранное» — среди личных
     if (folder === 'direct') return chat.type === 'direct' || chat.type === 'saved';
     return chat.type === folder;
-  }), [chats, folder, archiveMode]);
+  }), [listChats, folder, archiveMode]);
+
+  // Закреплённые переставляются долгим нажатием и перетаскиванием — только там, где видны все (как в вебе)
+  const canReorder = canReorderPinned({ folder, archive: archiveMode, query: trimmedQuery, chats: visibleChats });
+  const pinDrag = usePinnedDrag({
+    chats: visibleChats,
+    enabled: canReorder,
+    sync: pinSync,
+    setChats,
+    onDragStart: () => openRowRef.current?.close(),
+  });
 
   const localMatches = useMemo(() => {
     if (trimmedQuery.length < 1) return [];
     const needle = trimmedQuery.toLowerCase();
-    return chats.filter((chat) => {
+    return listChats.filter((chat) => {
       const extra = chat.participant ? [chat.participant.mname] : [];
       return [chat.title, ...extra].filter(Boolean).join(' ').toLowerCase().includes(needle);
     });
-  }, [chats, trimmedQuery]);
+  }, [listChats, trimmedQuery]);
 
   const openChat = (params) => {
     setNewChatVisible(false);
@@ -246,6 +273,8 @@ export default function ChatsTab({ archive: archiveMode = false }) {
     openRowRef.current?.close();
     Haptics.selectionAsync().catch(() => {});
     try {
+      // «Избранного» ещё нет — сервер создаёт его, действие — уже по настоящему id (как в вебе)
+      if (chat.chat_id === SAVED_STUB_ID) chat = { ...chat, chat_id: (await messengerAPI.getSavedChat()).chat_id };
       if (action === 'read') {
         updateChat(chat.chat_id, { unread_count: 0, mentioned: false });
         const data = await messengerAPI.markRead(chat.chat_id, chat.last_message?.id ?? 0);
@@ -284,30 +313,38 @@ export default function ChatsTab({ archive: archiveMode = false }) {
 
   const s = styles(theme);
 
-  const renderActions = (chat) => (
-    <View style={s.actions}>
-      {chat.unread_count > 0 ? (
-        <Pressable style={[s.action, { backgroundColor: '#5B6B8C' }]} onPress={() => runAction(chat, 'read')}>
-          <Ionicons name="checkmark-done" size={22} color="#FFFFFF" />
-          <Text style={s.actionText}>Прочитано</Text>
-        </Pressable>
-      ) : null}
-      <Pressable style={[s.action, { backgroundColor: '#8A8D94' }]} onPress={() => runAction(chat, 'mute')}>
-        <Ionicons name={chat.muted ? 'volume-high' : 'volume-mute'} size={22} color="#FFFFFF" />
-        <Text style={s.actionText}>{chat.muted ? 'Со звуком' : 'Без звука'}</Text>
-      </Pressable>
-      {archiveMode ? null : (
-        <Pressable style={[s.action, { backgroundColor: theme.accent }]} onPress={() => runAction(chat, 'pin')}>
-          <PinIcon variant={chat.pinned ? 'off' : 'pin'} size={24} color="#FFFFFF" />
-          <Text style={s.actionText}>{chat.pinned ? 'Открепить' : 'Закрепить'}</Text>
-        </Pressable>
-      )}
-      <Pressable style={[s.action, { backgroundColor: '#6E7681' }]} onPress={() => runAction(chat, 'archive')}>
-        <Ionicons name={chat.archived ? 'arrow-undo' : 'archive'} size={22} color="#FFFFFF" />
-        <Text style={s.actionText}>{chat.archived ? 'Вернуть' : 'В архив'}</Text>
-      </Pressable>
-    </View>
-  );
+  // У «Избранного» — без «Без звука» и «В архив» (как в вебе)
+  const renderActions = (chat) => {
+    const actions = swipeActions(chat);
+    return (
+      <View style={s.actions}>
+        {actions.includes('read') ? (
+          <Pressable style={[s.action, { backgroundColor: '#5B6B8C' }]} onPress={() => runAction(chat, 'read')}>
+            <Ionicons name="checkmark-done" size={22} color="#FFFFFF" />
+            <Text style={s.actionText}>Прочитано</Text>
+          </Pressable>
+        ) : null}
+        {actions.includes('mute') ? (
+          <Pressable style={[s.action, { backgroundColor: '#8A8D94' }]} onPress={() => runAction(chat, 'mute')}>
+            <Ionicons name={chat.muted ? 'volume-high' : 'volume-mute'} size={22} color="#FFFFFF" />
+            <Text style={s.actionText}>{chat.muted ? 'Со звуком' : 'Без звука'}</Text>
+          </Pressable>
+        ) : null}
+        {actions.includes('pin') ? (
+          <Pressable style={[s.action, { backgroundColor: theme.accent }]} onPress={() => runAction(chat, 'pin')}>
+            <PinIcon variant={chat.pinned ? 'off' : 'pin'} size={24} color="#FFFFFF" />
+            <Text style={s.actionText}>{chat.pinned ? 'Открепить' : 'Закрепить'}</Text>
+          </Pressable>
+        ) : null}
+        {actions.includes('archive') ? (
+          <Pressable style={[s.action, { backgroundColor: '#6E7681' }]} onPress={() => runAction(chat, 'archive')}>
+            <Ionicons name={chat.archived ? 'arrow-undo' : 'archive'} size={22} color="#FFFFFF" />
+            <Text style={s.actionText}>{chat.archived ? 'Вернуть' : 'В архив'}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  };
 
   // Строка «Архив» над списком, как в Telegram: кто там и сколько непрочитанных чатов
   const renderArchiveRow = () => {
@@ -398,9 +435,10 @@ export default function ChatsTab({ archive: archiveMode = false }) {
 
   const renderChat = ({ item }) => {
     const unread = item.unread_count > 0;
+    const lifted = pinDrag.draggingId === item.chat_id;
     let rowRef = null;
 
-    return (
+    const row = (
       <ReanimatedSwipeable
         ref={(ref) => { rowRef = ref; }}
         friction={2}
@@ -413,8 +451,12 @@ export default function ChatsTab({ archive: archiveMode = false }) {
         }}
       >
         <Pressable
-          style={({ pressed }) => [s.row, pressed && { backgroundColor: theme.surfacePressed }]}
-          onPress={() => openChat(chatRouteParams(item))}
+          style={({ pressed }) => [s.row, pressed && { backgroundColor: theme.surfacePressed }, lifted && { backgroundColor: theme.sheet }]}
+          onPress={() => {
+            if (pinDrag.pressBlocked()) return;
+            if (item.chat_id === SAVED_STUB_ID) openSaved();
+            else openChat(chatRouteParams(item));
+          }}
           accessibilityRole="button"
           accessibilityLabel={`${item.title}${unread ? `, непрочитанных ${item.unread_count}` : ''}`}
         >
@@ -446,6 +488,8 @@ export default function ChatsTab({ archive: archiveMode = false }) {
         </Pressable>
       </ReanimatedSwipeable>
     );
+    // Закреплённый — с перетаскиванием (включено, когда canReorder)
+    return item.pinned ? <PinDragRow chatId={item.chat_id} pinDrag={pinDrag} lifted={lifted}>{row}</PinDragRow> : row;
   };
 
   const renderSearch = () => {
@@ -610,51 +654,55 @@ export default function ChatsTab({ archive: archiveMode = false }) {
           {loading ? (
             <ActivityIndicator style={s.loader} size="large" color={theme.accent} />
           ) : (
-            <FlatList
-              data={visibleChats}
-              keyExtractor={(item) => String(item.chat_id)}
-              renderItem={renderChat}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={[visibleChats.length ? null : s.emptyContainer, { paddingBottom: bottomPadding + 12 }]}
-              ListHeaderComponent={renderArchiveRow()}
-              onScrollBeginDrag={() => openRowRef.current?.close()}
-              refreshControl={(
-                <RefreshControl
-                  refreshing={refreshing}
-                  onRefresh={() => {
-                    setRefreshing(true);
-                    loadChats();
-                  }}
-                  tintColor={theme.accent}
-                  colors={[theme.accent]}
-                />
-              )}
-              ListEmptyComponent={(
-                <View style={s.empty}>
-                  <Ionicons
-                    name={folder === 'object' ? 'flash-outline' : folder === 'group' ? 'people-outline' : 'chatbubbles-outline'}
-                    size={56}
-                    color={theme.textMuted}
+            <PinDragProvider value={pinDrag.draggingId}>
+              <FlatList
+                data={visibleChats}
+                keyExtractor={(item) => String(item.chat_id)}
+                renderItem={renderChat}
+                CellRendererComponent={PinDragCell}
+                scrollEnabled={!pinDrag.draggingId}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={[visibleChats.length ? null : s.emptyContainer, { paddingBottom: bottomPadding + 12 }]}
+                ListHeaderComponent={renderArchiveRow()}
+                onScrollBeginDrag={() => openRowRef.current?.close()}
+                refreshControl={(
+                  <RefreshControl
+                    refreshing={refreshing}
+                    onRefresh={() => {
+                      setRefreshing(true);
+                      loadChats();
+                    }}
+                    tintColor={theme.accent}
+                    colors={[theme.accent]}
                   />
-                  <Text style={s.emptyTitle}>{emptyTitle}</Text>
-                  {folder === 'object' ? (
-                    <Text style={s.emptyText}>
-                      Объект появится здесь, когда его поставят вашей бригаде в табеле. Найти любой объект можно поиском по номеру.
-                    </Text>
-                  ) : null}
-                  {folder === 'all' || folder === 'no-objects' || folder === 'direct' || folder === 'group' ? (
-                    <TouchableOpacity style={s.emptyButton} onPress={() => setNewChatVisible(true)}>
-                      <Text style={s.emptyButtonText}>{folder === 'group' ? 'Новая группа' : 'Новый чат'}</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              )}
-              ListFooterComponent={visibleChats.length ? (
-                <Text style={s.footer}>
-                  {`${visibleChats.length} ${plural(visibleChats.length, 'чат', 'чата', 'чатов')}`}
-                </Text>
-              ) : null}
-            />
+                )}
+                ListEmptyComponent={(
+                  <View style={s.empty}>
+                    <Ionicons
+                      name={folder === 'object' ? 'flash-outline' : folder === 'group' ? 'people-outline' : 'chatbubbles-outline'}
+                      size={56}
+                      color={theme.textMuted}
+                    />
+                    <Text style={s.emptyTitle}>{emptyTitle}</Text>
+                    {folder === 'object' ? (
+                      <Text style={s.emptyText}>
+                        Объект появится здесь, когда его поставят вашей бригаде в табеле. Найти любой объект можно поиском по номеру.
+                      </Text>
+                    ) : null}
+                    {folder === 'all' || folder === 'no-objects' || folder === 'direct' || folder === 'group' ? (
+                      <TouchableOpacity style={s.emptyButton} onPress={() => setNewChatVisible(true)}>
+                        <Text style={s.emptyButtonText}>{folder === 'group' ? 'Новая группа' : 'Новый чат'}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                )}
+                ListFooterComponent={visibleChats.length ? (
+                  <Text style={s.footer}>
+                    {`${visibleChats.length} ${plural(visibleChats.length, 'чат', 'чата', 'чатов')}`}
+                  </Text>
+                ) : null}
+              />
+            </PinDragProvider>
           )}
         </>
       )}
