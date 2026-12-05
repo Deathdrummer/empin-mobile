@@ -50,7 +50,7 @@ import { canChangeMessage, finishesEdit, removeInParts } from '../../utils/chatE
 import { createLoadQueue } from '../../utils/loadQueue';
 import {
   applyPinnedFlags, createdInWindow, isOwnRead, keptAroundPage, matchOwnMessage, mergeLatestArgs, newClientKey,
-  reactionAction, withoutPinned,
+  reactionAction, truncatedCreated, withoutPinned,
 } from '../../utils/chatSync';
 import { RESYNC_EVENT } from '../../services/pusherResync';
 import { useTheme, withAlpha } from '../../theme';
@@ -690,8 +690,19 @@ export default function ChatScreen({ navigation, route }) {
 
       if (name === 'message.created' || name === 'message.updated') {
         if (data.truncated || !data.message) {
-          // Новое без текста в окне старой истории: окно оно не меняет (автор неизвестен — на счётчик не идёт)
-          if (name === 'message.created' && detachedRef.current) return;
+          if (name === 'message.created') {
+            const cut = truncatedCreated(messagesRef.current, data);
+            // Своё длинное, отправленное отсюда: копию заменит ответ на отправку
+            if (cut?.own) {
+              deliveredKeysRef.current.add(data.client_key);
+              return;
+            }
+            // В окне старой истории окно не меняется; чужое (новый сервер сообщает автора) — на счётчик
+            if (detachedRef.current) {
+              if (cut?.count) setNewWhileAway((count) => count + 1);
+              return;
+            }
+          }
           loadLatest(chatId);
           return;
         }
@@ -822,8 +833,13 @@ export default function ChatScreen({ navigation, route }) {
       // Звук — когда сообщение дошло до сервера, как в Telegram
       playMessageSent();
     } catch (error) {
-      // Событие о сообщении уже пришло и заменило копию: на сервере оно есть, хотя ответ не дошёл
-      if (deliveredKeysRef.current.has(payload.clientKey)) return;
+      // Событие о сообщении уже пришло: на сервере оно есть, хотя ответ не дошёл. Урезанное событие копию не
+      // заменило — убрать её и дочитать ленту
+      if (deliveredKeysRef.current.has(payload.clientKey)) {
+        setMessages((current) => current.filter((message) => message.id !== localId));
+        loadLatest(chatId);
+        return;
+      }
       setMessages((current) => current.map((message) => (message.id === localId
         ? { ...message, _status: 'failed', _progress: undefined, _payload: payload }
         : message)));
@@ -834,7 +850,7 @@ export default function ChatScreen({ navigation, route }) {
         position: 'top',
       });
     }
-  }, [chatId]);
+  }, [chatId, loadLatest]);
 
   const sendMessage = useCallback(async (messageText, files = [], { mentionIds = [] } = {}) => {
     if (!chatId) return;
