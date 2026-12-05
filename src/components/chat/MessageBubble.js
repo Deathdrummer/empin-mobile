@@ -3,9 +3,9 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Animated, { Keyframe, ZoomIn } from 'react-native-reanimated';
+import Animated, { Easing, Keyframe, ReduceMotion, ZoomIn } from 'react-native-reanimated';
 import { SERVER_URL } from '../../services/api';
-import { avatarColor } from '../../theme';
+import { avatarColor, withAlpha } from '../../theme';
 import { formatMessageTime, formatShortDay, fullName, mediaLabel, shortName } from '../../utils/chatFormat';
 import { Avatar } from './Avatar';
 import { PollCard } from './PollCard';
@@ -18,6 +18,7 @@ import { RichText } from './RichText';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { useLinkPreview } from '../../services/linkPreviews';
 import { firstLink, plainText } from '../../utils/richText';
+import { HIGHLIGHT_ANIMATION_MS, HIGHLIGHT_HOLD_PERCENT, highlightAlpha, highlightFrame } from '../../utils/messageJump';
 
 const AVATAR_SLOT = 34;
 
@@ -69,6 +70,13 @@ const APPEAR = new Keyframe({
   100: { opacity: 1, transform: [{ scale: 1 }] },
 }).duration(220);
 const JUMBO_APPEAR = ZoomIn.springify().damping(9).stiffness(170);
+// Переход к сообщению: строка подсвечена и плавно гаснет, как в вебе (ease-out); это не движение —
+// гаснет и при «уменьшить движение», иначе подсветки не было бы видно
+const HIGHLIGHT_FADE = new Keyframe({
+  0: { opacity: 1 },
+  [HIGHLIGHT_HOLD_PERCENT]: { opacity: 1 },
+  100: { opacity: 0, easing: Easing.bezier(0, 0, 0.58, 1) },
+}).duration(HIGHLIGHT_ANIMATION_MS).reduceMotion(ReduceMotion.Never);
 
 /** Вложения сообщения в одном формате: старый формат — один объект, новый — массив */
 // Голосовые с Android на старом сервере сохранялись как «видео» — по имени файла это звук
@@ -121,7 +129,8 @@ const MessageBubbleComponent = ({
   isFirstInGroup,
   myStaffId,
   chatType = 'direct',
-  highlighted = false,
+  // Переход к этому сообщению: время перехода (повторный переход подсвечивает заново)
+  highlighted = 0,
   theme,
   onLongPress,
   onReply,
@@ -143,6 +152,8 @@ const MessageBubbleComponent = ({
   onToggleSelect,
   // Сообщение открыто в меню: в ленте его место пустое — копия «поднята» над затемнением
   hidden = false,
+  // Вид закреплённых: касание по сообщению — к нему в чате (без быстрой реакции)
+  onOpen,
 }) => {
   // В группе и чате объекта у чужих сообщений — автор и аватар, как в Telegram
   const multiAuthor = chatType !== 'direct';
@@ -229,6 +240,10 @@ const MessageBubbleComponent = ({
       onRetry(message);
       return;
     }
+    if (onOpen) {
+      onOpen(message);
+      return;
+    }
     if (!onQuickReact || status === 'sending') return;
     const now = Date.now();
     if (now - lastTapRef.current < QUICK_TAP_MS) {
@@ -252,7 +267,6 @@ const MessageBubbleComponent = ({
         jumbo > 0 && styles.bubbleJumbo,
         // Голосовое, файл или опрос без текста: время ниже содержимого, а не поверх него
         !text && !mediaOnly && styles.bubbleMetaBelow,
-        highlighted && { borderWidth: 2, borderColor: theme.accent },
       ]}
     >
       {showAuthor ? (
@@ -386,8 +400,8 @@ const MessageBubbleComponent = ({
     </Pressable>
   );
 
-  // В меню и в режиме выбора свайп «ответить» не нужен
-  const swipeable = still ? (
+  // В меню, в режиме выбора и без ответа (вид закреплённых) свайп «ответить» не нужен
+  const swipeable = still || !onReply ? (
     <View style={styles.swipeContainer}>{bubble}</View>
   ) : (
     <ReanimatedSwipeable
@@ -474,9 +488,22 @@ const MessageBubbleComponent = ({
     </Animated.View>
   );
 
-  // Обычный View (не анимированный) — его положение на экране замеряется для меню
+  // Обычный View (не анимированный) — его положение на экране замеряется для меню.
+  // Подсветка — первым ребёнком, под сообщением (без zIndex — см. ChatCell в ChatScreen)
   return (
     <View ref={rowRef} collapsable={false} style={hidden && styles.hidden}>
+      {highlighted && !preview ? (
+        <Animated.View
+          key={String(highlighted)}
+          pointerEvents="none"
+          entering={HIGHLIGHT_FADE}
+          style={[
+            styles.highlight,
+            highlightFrame(isFirstInGroup, isLastInGroup),
+            { backgroundColor: withAlpha(theme.accent, highlightAlpha(theme.dark)) },
+          ]}
+        />
+      ) : null}
       {content}
       {selectMark}
       {selectOverlay}
@@ -496,6 +523,7 @@ const styles = StyleSheet.create({
   rowColumn: { flex: 1, alignItems: 'flex-start' },
   rowSelecting: { paddingLeft: 44 },
   hidden: { opacity: 0 },
+  highlight: { position: 'absolute', left: 0, right: 0 },
   selectMark: { position: 'absolute', left: 12, top: 0, bottom: 0, justifyContent: 'center' },
   selectCircle: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   forwarded: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 3 },

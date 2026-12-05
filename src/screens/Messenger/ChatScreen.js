@@ -75,7 +75,12 @@ import { COMPOSER_INPUT_ID, Composer } from '../../components/chat/Composer';
 import { PollCreateModal } from '../../components/chat/PollCreateModal';
 import { VideoViewer } from '../../components/chat/VideoViewer';
 import { ViewerHeader } from '../../components/chat/ViewerHeader';
-import { PinIcon } from '../../components/chat/PinIcon';
+import { PinnedBar } from '../../components/chat/PinnedBar';
+import PinnedMessagesView from './PinnedMessagesView';
+import {
+  failedInFeed, messageStatus, nextPinnedList, pinnedBarPress, pinnedMenuActions, setPinnedFlag, unpinInSequence,
+} from '../../utils/pinnedMessages';
+import { HIGHLIGHT_MS, SCROLL_RETRY_MS, highlightOf, jumpTarget, scrollRetry } from '../../utils/messageJump';
 import { cachedFileUri } from '../../components/ui/CachedImage';
 import { GlassView } from '../../components/ui/GlassView';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -85,7 +90,6 @@ const SYNC_INTERVAL_MS = 20000;
 const INFO_INTERVAL_MS = 30000;
 const TYPING_VISIBLE_MS = 5000;
 const GROUP_WINDOW_MS = 5 * 60 * 1000;
-const HIGHLIGHT_MS = 1600;
 // «Удалить у меня» — не больше стольких сообщений за запрос
 const HIDE_BATCH = 100;
 // Пролистано вверх больше — показываем кнопку «вниз» и не отмечаем всё прочитанным
@@ -227,7 +231,8 @@ export default function ChatScreen({ navigation, route }) {
   const [newWhileAway, setNewWhileAway] = useState(0);
   const [headerHeight, setHeaderHeight] = useState(insets.top + 64);
   const [composerHeight, setComposerHeight] = useState(64);
-  const [highlightId, setHighlightId] = useState(null);
+  // Подсветка сообщения после перехода к нему: { id, at }
+  const [highlight, setHighlight] = useState(null);
   // Только что поставленная реакция: сообщение и эмодзи для анимации «всплеска»
   const [burst, setBurst] = useState(null);
   // Снятая мной последняя такая реакция: её плашка рассыпается (сообщение, эмодзи, key)
@@ -235,6 +240,8 @@ export default function ChatScreen({ navigation, route }) {
   // Мои запросы реакций, которые ещё летят (по сообщениям)
   const reactionRequestsRef = useRef(createReactionRequests());
   const [pinnedIndex, setPinnedIndex] = useState(0);
+  // Открыт вид «N закреплённых сообщений»: id закреплённого, которое было на полоске (подсветить в списке)
+  const [pinnedListFor, setPinnedListFor] = useState(null);
   const [pollVisible, setPollVisible] = useState(false);
   const [search, setSearch] = useState(SEARCH_CLOSED);
   // Непрочитанное при открытии (как в Telegram): разделитель «Непрочитанные сообщения» перед первым из них
@@ -372,7 +379,8 @@ export default function ChatScreen({ navigation, route }) {
       setHasMore(Boolean(data.has_more));
       setHasMoreNewer(Boolean(data.has_more_newer));
       detachedRef.current = Boolean(data.has_more_newer);
-      pendingJumpRef.current = { id: messageId, mode: unreadJump ? 'unread' : 'highlight' };
+      // Сообщения уже нет (удалили) — окно вокруг его места без подсветки, переход не ждём
+      pendingJumpRef.current = jumpTarget(data.messages, messageId, unreadJump);
       setMessages((current) => mergeMessages(current.filter((message) => !isServerId(message.id)), data.messages || []));
     } catch (error) {
       Toast.show({ type: 'error', text1: 'Не удалось открыть сообщение', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
@@ -674,10 +682,10 @@ export default function ChatScreen({ navigation, route }) {
   useEffect(() => () => clearTimeout(markReadTimerRef.current), []);
 
   useEffect(() => {
-    if (!highlightId) return undefined;
-    const timer = setTimeout(() => setHighlightId(null), HIGHLIGHT_MS);
+    if (!highlight) return undefined;
+    const timer = setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
     return () => clearTimeout(timer);
-  }, [highlightId]);
+  }, [highlight]);
 
   // --- Отправка ---
 
@@ -900,11 +908,13 @@ export default function ChatScreen({ navigation, route }) {
 
     const run = (remove) => async () => {
       onConfirm?.();
+      // Удаляют и из вида закреплённых — там сообщения может не быть в ленте
+      const feedIds = new Set(messagesRef.current.map((message) => message.id));
       dropMessages(targets.map((message) => message.id));
       const { failed, error } = await remove(targets);
       if (failed.length) {
         failed.forEach((message) => goneIdsRef.current.delete(Number(message.id)));
-        setMessages((current) => mergeMessages(current, failed));
+        setMessages((current) => mergeMessages(current, failedInFeed(failed, feedIds)));
         loadInfo(chatId);
         Toast.show({
           type: 'error',
@@ -943,6 +953,18 @@ export default function ChatScreen({ navigation, route }) {
     } catch (error) {
       setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, pinned: !pinned } : item)));
       Toast.show({ type: 'error', text1: pinned ? 'Не удалось закрепить' : 'Не удалось открепить', position: 'top' });
+    }
+  }, [chatId]);
+
+  // «Открепить все» из вида закреплённых — по одному, как в вебе; после каждого — список из ответа и флаг в ленте
+  const unpinAll = useCallback(async (ids) => {
+    const { error } = await unpinInSequence(ids, (id) => messengerAPI.pinMessage(chatId, id, false), ({ id, pinned }) => {
+      const data = pinned ? { message_id: id, pinned: false, pinned_messages: pinned } : { message_id: id, pinned: false };
+      setInfo((current) => (current ? { ...current, pinned_messages: nextPinnedList(current.pinned_messages, data) } : current));
+      setMessages((current) => setPinnedFlag(current, id, false));
+    });
+    if (error) {
+      Toast.show({ type: 'error', text1: 'Не удалось открепить', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
     }
   }, [chatId]);
 
@@ -1153,15 +1175,24 @@ export default function ChatScreen({ navigation, route }) {
     return result.reverse();
   }, [messages, isMine, peerLastReadId, membersRead, membersJoined, isGroup, isObject, isSaved, unreadMark]);
 
+  // Прокрутка к строке ленты; строку, которую лента ещё не замерила, — повтор после примерной прокрутки
+  // (onScrollToIndexFailed), иначе подсвеченное сообщение оставалось за экраном
+  const scrollRequestRef = useRef(null);
+  const scrollToRow = useCallback((params) => {
+    scrollRequestRef.current = { params, attempts: 0 };
+    listRef.current?.scrollToIndex(params);
+  }, []);
+
+  // Переход к сообщению: полоска и вид закреплённых, цитата, поиск, «@», сведения о чате, медиа
   const jumpToMessage = useCallback(async (messageId) => {
     const index = items.findIndex((item) => item.type === 'message' && item.message.id === messageId);
     if (index !== -1) {
-      listRef.current?.scrollToIndex({ index, viewPosition: 0.5, animated: true });
-      setHighlightId(messageId);
+      scrollToRow({ index, viewPosition: 0.5, animated: true });
+      setHighlight(highlightOf(messageId));
       return;
     }
     if (chatId) await loadAround(chatId, messageId);
-  }, [items, chatId, loadAround]);
+  }, [items, chatId, loadAround, scrollToRow]);
 
   const jumpToNextMention = useCallback(() => {
     const [next, ...rest] = mentionIds;
@@ -1191,9 +1222,9 @@ export default function ChatScreen({ navigation, route }) {
       : items.findIndex((item) => item.type === 'message' && item.message.id === target.id);
     if (index === -1) return;
     pendingJumpRef.current = null;
-    if (!unreadMode) setHighlightId(target.id);
+    if (!unreadMode) setHighlight(highlightOf(target.id));
     // Лента перевёрнута: viewPosition 1 — верх экрана; отступ — под шапку
-    requestAnimationFrame(() => listRef.current?.scrollToIndex(unreadMode
+    requestAnimationFrame(() => scrollToRow(unreadMode
       ? { index, viewPosition: 1, viewOffset: headerHeight + 8, animated: false }
       : { index, viewPosition: 0.5, animated: false }));
     // Непрочитанное поместилось на экране — прокручивать некуда, событий прокрутки нет, и лента так и
@@ -1205,7 +1236,7 @@ export default function ChatScreen({ navigation, route }) {
         setShowScrollDown(false);
       }, 400);
     }
-  }, [items, headerHeight]);
+  }, [items, headerHeight, scrollToRow]);
 
   const renderItem = useCallback(({ item }) => {
     if (item.type === 'date') {
@@ -1238,7 +1269,7 @@ export default function ChatScreen({ navigation, route }) {
         isLastInGroup={item.isLastInGroup}
         myStaffId={me.staffId}
         chatType={chatType}
-        highlighted={item.message.id === highlightId}
+        highlighted={highlight?.id === item.message.id ? highlight.at : 0}
         theme={theme}
         onLongPress={(message, measure) => openMenu(item, measure)}
         onReply={(message) => { if (isServerId(message.id) && info?.can_write !== false) { setReplyTo(message); setEditing(null); } }}
@@ -1257,7 +1288,7 @@ export default function ChatScreen({ navigation, route }) {
         hidden={menuMessageId === item.message.id}
       />
     );
-  }, [theme, me.staffId, chatType, highlightId, toggleReaction, quickReact, burst, dust, openMedia, openDocument, jumpToMessage, retry, vote, info, openMenu, selecting, selectedIds, toggleSelect, menuMessageId]);
+  }, [theme, me.staffId, chatType, highlight, toggleReaction, quickReact, burst, dust, openMedia, openDocument, jumpToMessage, retry, vote, info, openMenu, selecting, selectedIds, toggleSelect, menuMessageId]);
 
   // Копия сообщения в меню — тот же вид, что в ленте, без жестов
   const renderMenuPreview = () => (menu ? (
@@ -1355,6 +1386,47 @@ export default function ChatScreen({ navigation, route }) {
 
   const pinned = info?.pinned_messages || [];
   const currentPinned = pinned.length ? pinned[pinnedIndex % pinned.length] : null;
+
+  // Нажатие на полоску — как в вебе: она переключается на следующее закреплённое по кругу, к нему и переход
+  const pressPinnedBar = () => {
+    const { index, id } = pinnedBarPress(pinnedIndex, pinned);
+    setPinnedIndex(index);
+    if (id != null) jumpToMessage(id);
+  };
+
+  // Вид «N закреплённых сообщений» поверх чата вместе с шапкой (как в вебе)
+  const pinnedListOpen = pinnedListFor != null;
+  const openPinnedList = useCallback((activeId) => {
+    Keyboard.dismiss();
+    setPinnedListFor(activeId);
+  }, []);
+  const closePinnedList = useCallback(() => setPinnedListFor(null), []);
+  const openFromPinnedList = useCallback((messageId) => {
+    setPinnedListFor(null);
+    jumpToMessage(messageId);
+  }, [jumpToMessage]);
+  const openPinnedMenu = useCallback((row, measure) => openMenu({ ...row, fromPinnedList: true }, measure), [openMenu]);
+  const pinnedStatusOf = useCallback(
+    (message) => messageStatus(message, { chatType, peerLastReadId, membersRead, membersJoined }),
+    [chatType, peerLastReadId, membersRead, membersJoined],
+  );
+  // Закреплённых не осталось (открепили все, в том числе с другого устройства) — вид закрывается
+  useEffect(() => {
+    if (pinnedListOpen && !pinned.length) setPinnedListFor(null);
+  }, [pinnedListOpen, pinned.length]);
+  // iPhone: пока открыт вид закреплённых, жест «назад» не уводит из чата — вид закрывается своей кнопкой
+  useEffect(() => {
+    if (!pinnedListOpen) return undefined;
+    navigation.setOptions({ gestureEnabled: false });
+    return () => navigation.setOptions({ gestureEnabled: true });
+  }, [navigation, pinnedListOpen]);
+  // Меню сообщения из вида закреплённых — как в вебе, без «Ответить» и «Прочитали»;
+  // «Изменить» — в чате у самого сообщения: поле ввода под видом закреплённых не видно
+  const menuActions = useMemo(() => (menu?.item.fromPinnedList
+    ? pinnedMenuActions(actions).map((action) => (action.key === 'edit'
+      ? { ...action, onPress: () => { openFromPinnedList(menu.item.message.id); action.onPress(); } }
+      : action))
+    : actions), [menu, actions, openFromPinnedList]);
 
   // «Прочитали» обновляется на открытом листе, пока приходят прочтения
   const readers = useMemo(
@@ -1460,6 +1532,9 @@ export default function ChatScreen({ navigation, route }) {
                 onViewableItemsChanged={onViewableItemsChanged}
                 onScrollToIndexFailed={(failure) => {
                   listRef.current?.scrollToOffset({ offset: failure.averageItemLength * failure.index, animated: false });
+                  const { retry, request } = scrollRetry(scrollRequestRef.current, failure.index);
+                  scrollRequestRef.current = request;
+                  if (retry) setTimeout(() => listRef.current?.scrollToIndex(request.params), SCROLL_RETRY_MS);
                 }}
                 ListHeaderComponent={loadingNewer ? <ActivityIndicator style={s.olderLoader} color={theme.accent} /> : null}
                 ListFooterComponent={loadingOlder ? <ActivityIndicator style={s.olderLoader} color={theme.accent} /> : null}
@@ -1668,35 +1743,7 @@ export default function ChatScreen({ navigation, route }) {
           )}
 
           {!search.active && !selecting && currentPinned ? (
-            <GlassView lite style={s.glassCard}>
-              <Pressable
-                style={s.pinned}
-                onPress={() => {
-                  jumpToMessage(currentPinned.id);
-                  setPinnedIndex((index) => index + 1);
-                }}
-                accessibilityLabel="Перейти к закреплённому сообщению"
-              >
-                <View style={s.pinnedBars}>
-                  {pinned.slice(0, 4).map((item, index) => (
-                    <View
-                      key={item.id}
-                      style={[s.pinnedBar, { backgroundColor: index === pinnedIndex % pinned.length ? theme.accent : theme.separator }]}
-                    />
-                  ))}
-                </View>
-                <View style={s.pinnedBody}>
-                  <Text style={s.pinnedTitle} numberOfLines={1}>
-                    {pinned.length > 1 ? `Закреплённое сообщение ${(pinnedIndex % pinned.length) + 1} из ${pinned.length}` : 'Закреплённое сообщение'}
-                  </Text>
-                  <Text style={s.pinnedText} numberOfLines={1}>
-                    {currentPinned.from_name ? `${currentPinned.from_name}: ` : ''}
-                    {plainText(currentPinned.text) || mediaLabel(currentPinned.type) || 'Сообщение'}
-                  </Text>
-                </View>
-                <PinIcon size={18} color={theme.textMuted} style={s.pinnedIcon} />
-              </Pressable>
-            </GlassView>
+            <PinnedBar pinned={pinned} index={pinnedIndex} onPress={pressPinnedBar} onList={openPinnedList} />
           ) : null}
 
           {search.active && search.query.trim().length >= 2 ? (
@@ -1742,6 +1789,28 @@ export default function ChatScreen({ navigation, route }) {
           ) : null}
         </View>
 
+        {pinnedListOpen && pinned.length ? (
+          <PinnedMessagesView
+            chatId={chatId}
+            chatType={chatType}
+            pinned={pinned}
+            activeId={pinnedListFor}
+            feedMessages={messages}
+            me={me}
+            isMine={isMine}
+            statusOf={pinnedStatusOf}
+            menuMessageId={menuMessageId}
+            onOpen={openFromPinnedList}
+            onLongPress={openPinnedMenu}
+            onReactionPress={toggleReaction}
+            onOpenMedia={openMedia}
+            onOpenDocument={openDocument}
+            onVote={vote}
+            onUnpinAll={unpinAll}
+            onClose={closePinnedList}
+          />
+        ) : null}
+
         <MessageContextMenu
           visible={Boolean(menu) && !menu.closing}
           onDismiss={onMenuDismiss}
@@ -1751,7 +1820,7 @@ export default function ChatScreen({ navigation, route }) {
           sideOffset={!isDirect && menu && !menu.item.mine ? 30 : 0}
           theme={theme}
           myStaffId={me.staffId}
-          actions={actions}
+          actions={menuActions}
           renderPreview={renderMenuPreview}
           onReact={(emoji, hasReacted) => toggleReaction(actionMessage, emoji, hasReacted)}
           onClose={() => setMenu(null)}
@@ -1861,19 +1930,6 @@ const screenStyles = (theme) => StyleSheet.create({
   headerStatus: { fontSize: 12.5, flexShrink: 1 },
   headerActions: { paddingHorizontal: 4, gap: 6, marginRight: 6 },
   headerAction: { width: 48, height: 50, alignItems: 'center', justifyContent: 'center' },
-  pinned: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-  },
-  pinnedBars: { gap: 2, alignSelf: 'stretch', justifyContent: 'center' },
-  pinnedBar: { width: 3, flex: 1, maxHeight: 34, borderRadius: 2 },
-  pinnedBody: { flex: 1 },
-  pinnedTitle: { fontSize: 13, fontWeight: '600', color: theme.accent },
-  pinnedText: { fontSize: 14, color: theme.textSecondary, marginTop: 1 },
-  pinnedIcon: { marginLeft: 4 },
   searchBox: {
     flex: 1,
     gap: 8,
