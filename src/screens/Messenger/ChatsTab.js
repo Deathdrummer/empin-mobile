@@ -35,7 +35,7 @@ import { formatListTime, fullName, plural } from '../../utils/chatFormat';
 import NewChatModal from './NewChatModal';
 import { plainText } from '../../utils/richText';
 import { createLoadQueue } from '../../utils/loadQueue';
-import { SAVED_STUB_ID, canReorderPinned, withSavedStub } from '../../utils/pinnedOrder';
+import { SAVED_STUB_ID, canReorderPinned, setPinned, withSavedStub } from '../../utils/pinnedOrder';
 import { swipeActions } from '../../utils/chatRowActions';
 import { PinDragCell, PinDragProvider, PinDragRow, usePinOrderSync, usePinnedDrag } from './PinnedChatsDrag';
 
@@ -90,6 +90,9 @@ export default function ChatsTab({ archive: archiveMode = false }) {
   const { closeThen: closeNewChatThen, onDismiss: onNewChatDismiss } = useAfterModalClose();
   const [typing, setTyping] = useState({});
   const [search, setSearch] = useState({ loading: false, chats: [], messages: [] });
+  // Список на экране — для отката действия смахивания при ошибке (как onError веба)
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
   const reloadTimerRef = useRef(null);
   const openRowRef = useRef(null);
   // Порядок закреплённых: на сервер по одному запросу; пока тянут строку или он сохраняется — список не перечитывается
@@ -274,6 +277,7 @@ export default function ChatsTab({ archive: archiveMode = false }) {
   const runAction = async (chat, action) => {
     openRowRef.current?.close();
     Haptics.selectionAsync().catch(() => {});
+    const before = chatsRef.current;
     try {
       // «Избранного» ещё нет — сервер создаёт его, действие — уже по настоящему id (как в вебе)
       if (chat.chat_id === SAVED_STUB_ID) chat = { ...chat, chat_id: (await messengerAPI.getSavedChat()).chat_id };
@@ -286,8 +290,9 @@ export default function ChatsTab({ archive: archiveMode = false }) {
         const data = await messengerAPI.muteChat(chat.chat_id, !chat.muted);
         setTotalUnread(data.total_unread);
       } else if (action === 'pin') {
-        updateChat(chat.chat_id, { pinned: !chat.pinned });
-        await messengerAPI.pinChat(chat.chat_id, !chat.pinned);
+        const value = !chat.pinned;
+        setChats((current) => setPinned(current, chat.chat_id, value));
+        await messengerAPI.pinChat(chat.chat_id, value);
       } else if (action === 'archive') {
         const archived = !chat.archived;
         // В архиве закрепление снимается (как на сервере)
@@ -308,6 +313,8 @@ export default function ChatsTab({ archive: archiveMode = false }) {
         }
       }
     } catch (error) {
+      // Пока тянут закреплённый или сохраняют порядок, список не меняется — после перечитается
+      if (!pinSync.busy) setChats(before);
       Toast.show({ type: 'error', text1: 'Не получилось', text2: 'Попробуйте ещё раз', position: 'top' });
     }
     loadChats();
@@ -406,7 +413,7 @@ export default function ChatsTab({ archive: archiveMode = false }) {
 
     const last = chat.last_message;
     if (!last) {
-      return <Text style={s.previewText} numberOfLines={1}>{chat.type === 'group' ? 'Группа создана' : ''}</Text>;
+      return <Text style={s.previewText} numberOfLines={1}>{chat.type === 'group' ? 'Группа создана' : chat.type === 'saved' ? 'Пока пусто' : ''}</Text>;
     }
 
     const typeIcon = last.type !== 'text' && last.type !== 'system' ? MESSAGE_TYPE_ICONS[last.type] : null;

@@ -99,9 +99,22 @@ export const withSavedStub = (chats) => {
     archived: false,
     activity_at: null,
   };
-  const at = chats.findIndex((chat) => !chat.pinned);
+  // Перед первым видимым незакреплённым: архивный (в том числе только что убранный в архив) её не поднимает
+  const at = chats.findIndex((chat) => !chat.pinned && !chat.archived);
   const index = at < 0 ? chats.length : at;
   return [...chats.slice(0, index), stub, ...chats.slice(index)];
+};
+
+/**
+ * Закрепить или открепить на экране, как applyAction веба: закреплённый — наверх, откреплённый — сразу под
+ * закреплёнными. Значение — явное, тем же уходит на сервер
+ */
+export const setPinned = (chats, chatId, value) => {
+  const target = chats.find((chat) => chat.chat_id === chatId);
+  if (!target) return chats;
+  const next = { ...target, pinned: value };
+  const rest = chats.filter((chat) => chat !== target);
+  return value ? [next, ...rest] : [...rest.filter((chat) => chat.pinned), next, ...rest.filter((chat) => !chat.pinned)];
 };
 
 /**
@@ -109,6 +122,8 @@ export const withSavedStub = (chats) => {
  * последний порядок. Ошибка последнего — onFailed(подтверждённый порядок id). Пока тянут строку или порядок
  * сохраняется, список не перечитывается: просьбы копятся и выполняются одной загрузкой после (reload).
  * Ответ загрузки, начатой до перестановки, не применяется — в нём мог прийти прежний порядок.
+ * Ошибка, пока тянут следующую строку, не перестраивает список под пальцем: откат — после отпускания на месте,
+ * а новая перестановка его заменяет (уходит порядок, который был на экране).
  */
 export const createPinOrderSync = ({ save, onFailed, reload }) => {
   let dragging = false;
@@ -117,6 +132,7 @@ export const createPinOrderSync = ({ save, onFailed, reload }) => {
   let version = 0;
   let confirmed = [];
   let reloadWanted = false;
+  let rollback = false; // ошибка сохранения, пока тянули строку: откат после отпускания
 
   const idle = () => !dragging && !saving;
   const flush = () => {
@@ -140,7 +156,10 @@ export const createPinOrderSync = ({ save, onFailed, reload }) => {
       }
     }
     saving = false;
-    if (failed) onFailed(confirmed);
+    if (failed) {
+      if (dragging) rollback = true;
+      else onFailed(confirmed);
+    }
     // Свежий список после сохранения; сольётся с событием chat.updated {pin_order} в одну загрузку
     reloadWanted = true;
     flush();
@@ -155,9 +174,14 @@ export const createPinOrderSync = ({ save, onFailed, reload }) => {
     endDrag(ids) {
       dragging = false;
       if (ids) {
+        // Новый порядок — тот, что был на экране; он заменяет несохранённый
+        rollback = false;
         version += 1;
         next = ids;
         if (!saving) run();
+      } else if (rollback) {
+        rollback = false;
+        onFailed(confirmed);
       }
       flush();
     },
