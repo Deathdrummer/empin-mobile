@@ -34,6 +34,7 @@ import { useTheme, useThemedStyles } from '../../../theme';
 import { restoreStatusBar } from '../../../utils/statusBar';
 import { RichText } from '../../../components/chat/RichText';
 import { plainText } from '../../../utils/richText';
+import { groupTaskReactions } from '../../../utils/taskReactions';
 
 // Константы для расчета позиции меню
 const EMOJI_PICKER_HEIGHT = 60; // Высота блока реакций
@@ -68,28 +69,8 @@ const isCommentEdited = (createdAt, updatedAt) => {
   return Math.abs(updated.getTime() - created.getTime()) > 1000;
 };
 
-// Функция группировки реакций по emoji и подсчета количества
-const groupReactions = (reactions, currentUserId) => {
-  if (!reactions || !Array.isArray(reactions)) return [];
-
-  const grouped = reactions.reduce((acc, reaction) => {
-    const emoji = reaction.emoji;
-    if (!acc[emoji]) {
-      acc[emoji] = {
-        emoji,
-        count: 0,
-        hasCurrentUserReacted: false,
-      };
-    }
-    acc[emoji].count++;
-    if (reaction.user_id === currentUserId) {
-      acc[emoji].hasCurrentUserReacted = true;
-    }
-    return acc;
-  }, {});
-
-  return Object.values(grouped);
-};
+// Плашки реакций: сервер отдаёт их уже по эмодзи ({ emoji, count, isOwn }), сырой список группируется
+const groupReactions = groupTaskReactions;
 
 export const ChatSection = ({
   chat,
@@ -180,7 +161,8 @@ export const ChatSection = ({
         const userJson = await AsyncStorage.getItem('user');
         if (userJson) {
           const user = JSON.parse(userJson);
-          setCurrentUserId(user.id);
+          // Реакции — по сотруднику (staff_id), не по учётной записи
+          setCurrentUserId(user.staff_id ?? null);
         }
       } catch (error) {
         console.error('Failed to load current user', { error: error.message });
