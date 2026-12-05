@@ -43,7 +43,7 @@ export const MessageContextMenu = ({
   isMine,
   sideOffset = 0,
   theme,
-  myUserId,
+  myStaffId,
   actions,
   renderPreview,
   onReact,
@@ -56,7 +56,7 @@ export const MessageContextMenu = ({
 
   const mine = new Set(
     (message.reactions || [])
-      .filter((reaction) => Number(reaction.user_id) === Number(myUserId))
+      .filter((reaction) => Number(reaction.user_id) === Number(myStaffId))
       .map((reaction) => reaction.emoji),
   );
 

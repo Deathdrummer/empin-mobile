@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
-import Animated, { Keyframe, LayoutAnimationConfig, ZoomIn } from 'react-native-reanimated';
+import Animated, { Keyframe, ZoomIn } from 'react-native-reanimated';
 import { SERVER_URL } from '../../services/api';
 import { avatarColor } from '../../theme';
 import { formatMessageTime, formatShortDay, fullName, mediaLabel, shortName } from '../../utils/chatFormat';
@@ -12,6 +12,7 @@ import { PollCard } from './PollCard';
 import { VoiceMessage, VoiceMessagePreview } from './VoiceMessage';
 import { DocumentCard, MediaGrid } from './MessageAttachments';
 import { ReactionBurst } from './ReactionBurst';
+import { MessageReactions } from './MessageReactions';
 import { PinIcon } from './PinIcon';
 import { RichText } from './RichText';
 import { LinkPreviewCard } from './LinkPreviewCard';
@@ -68,7 +69,6 @@ const APPEAR = new Keyframe({
   100: { opacity: 1, transform: [{ scale: 1 }] },
 }).duration(220);
 const JUMBO_APPEAR = ZoomIn.springify().damping(9).stiffness(170);
-const REACTION_APPEAR = ZoomIn.springify().damping(12).stiffness(260);
 
 /** Вложения сообщения в одном формате: старый формат — один объект, новый — массив */
 // Голосовые с Android на старом сервере сохранялись как «видео» — по имени файла это звук
@@ -104,17 +104,6 @@ const isEdited = (message) => {
   return new Date(message.updated_at) - new Date(message.created_at) > 2000;
 };
 
-const groupReactions = (reactions, myUserId) => {
-  const groups = new Map();
-  (reactions || []).forEach((reaction) => {
-    const group = groups.get(reaction.emoji) || { emoji: reaction.emoji, count: 0, mine: false };
-    group.count += 1;
-    group.mine = group.mine || Number(reaction.user_id) === Number(myUserId);
-    groups.set(reaction.emoji, group);
-  });
-  return [...groups.values()];
-};
-
 const StatusIcon = ({ status, color, readColor, failedColor }) => {
   // «Избранное»: отправлено себе — галочки не нужны
   if (status === 'none') return null;
@@ -130,7 +119,6 @@ const MessageBubbleComponent = ({
   status,
   isLastInGroup,
   isFirstInGroup,
-  myUserId,
   myStaffId,
   chatType = 'direct',
   highlighted = false,
@@ -145,6 +133,8 @@ const MessageBubbleComponent = ({
   onVote,
   onQuickReact,
   burst,
+  // Снятая мной последняя такая реакция — её плашка рассыпается
+  dust,
   // Копия сообщения в меню по долгому нажатию: без жестов, анимаций и плееров
   preview = false,
   // Режим выбора нескольких сообщений: касание выбирает, слева — отметка
@@ -164,7 +154,6 @@ const MessageBubbleComponent = ({
   const visual = media.filter((item) => item.type === 'image' || item.type === 'video');
   const audio = media.filter((item) => item.type === 'audio');
   const files = media.filter((item) => !['image', 'video', 'audio'].includes(item.type));
-  const reactions = useMemo(() => groupReactions(message.reactions, myUserId), [message.reactions, myUserId]);
   const text = (message.message || '').trim();
   // Превью первой ссылки — у текстовых сообщений без вложений, как в Telegram
   const link = useMemo(() => (!isPoll && !media.length && text ? firstLink(text) : null), [isPoll, media.length, text]);
@@ -424,30 +413,18 @@ const MessageBubbleComponent = ({
       </ReanimatedSwipeable>
   );
 
-  // Реакции, которые уже были при показе, не анимируются; новая плашка появляется с пружинкой
-  const reactionsRow = reactions.length ? (
-    <LayoutAnimationConfig skipEntering>
-      <View style={[styles.reactions, isMine ? styles.reactionsMine : styles.reactionsTheirs]}>
-        {reactions.map((reaction) => (
-          <Animated.View key={reaction.emoji} entering={REACTION_APPEAR}>
-            <Pressable
-              onPress={() => (still ? handlePress() : onReactionPress(message, reaction.emoji, reaction.mine))}
-              style={[
-                styles.reaction,
-                {
-                  backgroundColor: reaction.mine ? theme.reactionMine : theme.reactionBackground,
-                  borderColor: theme.reactionBorder,
-                },
-              ]}
-            >
-              <Text style={styles.reactionEmoji}>{reaction.emoji}</Text>
-              {reaction.count > 1 ? <Text style={[styles.reactionCount, { color: theme.text }]}>{reaction.count}</Text> : null}
-            </Pressable>
-          </Animated.View>
-        ))}
-      </View>
-    </LayoutAnimationConfig>
-  ) : null;
+  // Плашки реакций: кто поставил (аватары или число), появление и уход — см. MessageReactions
+  const reactionsRow = (
+    <MessageReactions
+      reactions={message.reactions}
+      myId={myStaffId}
+      isMine={isMine}
+      theme={theme}
+      dust={dust}
+      animate={!preview}
+      onPress={(emoji, mine) => (still ? handlePress() : onReactionPress(message, emoji, mine))}
+    />
+  );
 
   const burstView = burst && !preview ? <ReactionBurst key={burst.key} emoji={burst.emoji} alignRight={isMine} /> : null;
 
@@ -566,18 +543,4 @@ const styles = StyleSheet.create({
   metaText: { fontSize: 11 },
   swipeAction: { width: 56, justifyContent: 'center', alignItems: 'center' },
   swipeIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  reactions: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: -6, maxWidth: '82%' },
-  reactionsMine: { justifyContent: 'flex-end', paddingRight: 6 },
-  reactionsTheirs: { justifyContent: 'flex-start', paddingLeft: 6 },
-  reaction: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  reactionEmoji: { fontSize: 14 },
-  reactionCount: { fontSize: 12, fontWeight: '600' },
 });

@@ -42,6 +42,9 @@ import { plainText } from '../../utils/richText';
 import { appendSearchPage, firstSearchPage, searchCursor } from '../../utils/chatSearch';
 import { isReadByOthers, readersOf } from '../../utils/readReceipts';
 import { nextReactions } from '../../utils/reactions';
+import { createReactionRequests, keepPendingReactions, removesChip } from '../../utils/reactionChips';
+import { DUST_MAX_MS } from '../../utils/reactionDust';
+import { ReactionPeopleContext, useReactionPeople } from '../../components/chat/reactionPeople';
 import { canChangeMessage, finishesEdit, removeInParts } from '../../utils/chatEdit';
 import { createLoadQueue } from '../../utils/loadQueue';
 import {
@@ -227,6 +230,10 @@ export default function ChatScreen({ navigation, route }) {
   const [highlightId, setHighlightId] = useState(null);
   // Только что поставленная реакция: сообщение и эмодзи для анимации «всплеска»
   const [burst, setBurst] = useState(null);
+  // Снятая мной последняя такая реакция: её плашка рассыпается (сообщение, эмодзи, key)
+  const [dust, setDust] = useState(null);
+  // Мои запросы реакций, которые ещё летят (по сообщениям)
+  const reactionRequestsRef = useRef(createReactionRequests());
   const [pinnedIndex, setPinnedIndex] = useState(0);
   const [pollVisible, setPollVisible] = useState(false);
   const [search, setSearch] = useState(SEARCH_CLOSED);
@@ -279,6 +286,8 @@ export default function ChatScreen({ navigation, route }) {
       fname: (params.staffName || '').split(' ')[1],
     } : null),
   }), [chatType, chatId, title, info, isDirect, params.staffId, params.staffName]);
+  // Кто есть кто для аватаров на плашках реакций
+  const reactionPeople = useReactionPeople({ members: info?.members, participant: headerChat.participant, messages });
 
   // --- Загрузка ---
 
@@ -616,7 +625,10 @@ export default function ChatScreen({ navigation, route }) {
         const incoming = name === 'message.created' ? { ...data.message, _appear: true } : data.message;
         setMessages((current) => {
           if (name === 'message.updated') {
-            return current.some((item) => item.id === data.message.id) ? mergeMessages(current, [incoming]) : current;
+            // Пока летит свой запрос реакции, реакции в ленте не откатываются событием (остальные поля — из события)
+            return current.some((item) => item.id === data.message.id)
+              ? mergeMessages(current, [keepPendingReactions(incoming, current, reactionRequestsRef.current)])
+              : current;
           }
           // Событие о своём отправляемом могло прийти раньше ответа на отправку — без второго пузыря
           const own = matchOwnMessage(current, data.message, mine);
@@ -818,31 +830,39 @@ export default function ChatScreen({ navigation, route }) {
 
   const toggleReaction = useCallback(async (message, emoji, hasReacted) => {
     setMenu(null);
-    if (!isServerId(message.id) || !me.userId) return;
+    // Реакции хранят employees.id — как staff_id
+    if (!isServerId(message.id) || !me.staffId) return;
     if (!hasReacted) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setBurst({ messageId: message.id, emoji, key: Date.now() });
     }
     const before = message.reactions || [];
-    const optimistic = nextReactions(before, me.userId, emoji, hasReacted);
+    const optimistic = nextReactions(before, me.staffId, emoji, hasReacted);
+    // Снята последняя такая реакция — плашка рассыпается (только своё действие, как в вебе)
+    if (hasReacted && removesChip(before, optimistic, emoji)) setDust({ messageId: message.id, emoji, key: Date.now() });
     setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: optimistic } : item)));
+    const requests = reactionRequestsRef.current;
+    requests.start(message.id);
     try {
+      // Намерение, а не переключатель: устаревший вид на этом телефоне не снимет поставленную на другом устройстве
       const data = await messengerAPI.addReaction(message.id, emoji, chatId, reactionAction(hasReacted));
-      if (data?.reactions) {
+      if (requests.finish(message.id) && data?.reactions) {
         setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: data.reactions } : item)));
       }
     } catch (error) {
-      setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: before } : item)));
+      if (requests.finish(message.id)) {
+        setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: before } : item)));
+      }
       Toast.show({ type: 'error', text1: 'Не удалось поставить реакцию', position: 'top' });
     }
-  }, [me.userId, chatId]);
+  }, [me.staffId, chatId]);
 
   // Двойное касание по сообщению: первая реакция из быстрых, повторное — снять её
   const quickReact = useCallback((message) => {
     const emoji = QUICK_REACTIONS[0];
-    const mine = (message.reactions || []).some((reaction) => Number(reaction.user_id) === Number(me.userId) && reaction.emoji === emoji);
+    const mine = (message.reactions || []).some((reaction) => Number(reaction.user_id) === Number(me.staffId) && reaction.emoji === emoji);
     toggleReaction(message, emoji, mine);
-  }, [me.userId, toggleReaction]);
+  }, [me.staffId, toggleReaction]);
 
   // «Всплеск» проигрывается один раз: при повторном показе строки он не нужен
   useEffect(() => {
@@ -850,6 +870,13 @@ export default function ChatScreen({ navigation, route }) {
     const timer = setTimeout(() => setBurst(null), 1100);
     return () => clearTimeout(timer);
   }, [burst]);
+
+  // Пыль тоже один раз; пока летит, ячейка сообщения поверх соседних
+  useEffect(() => {
+    if (!dust) return undefined;
+    const timer = setTimeout(() => setDust(null), DUST_MAX_MS);
+    return () => clearTimeout(timer);
+  }, [dust]);
 
   // Удаление, как в Telegram: «у меня» — любое сообщение (у остальных останется),
   // «у всех» — только свои и при праве удалять. Возвращает сообщения, которые удалить не удалось, и ошибку сервера.
@@ -1209,7 +1236,6 @@ export default function ChatScreen({ navigation, route }) {
         status={item.status}
         isFirstInGroup={item.isFirstInGroup}
         isLastInGroup={item.isLastInGroup}
-        myUserId={me.userId}
         myStaffId={me.staffId}
         chatType={chatType}
         highlighted={item.message.id === highlightId}
@@ -1224,28 +1250,30 @@ export default function ChatScreen({ navigation, route }) {
         onVote={vote}
         onQuickReact={quickReact}
         burst={burst?.messageId === item.message.id ? burst : null}
+        dust={dust?.messageId === item.message.id ? dust : null}
         selecting={selecting}
         selected={selecting && selectedIds.includes(item.message.id)}
         onToggleSelect={toggleSelect}
         hidden={menuMessageId === item.message.id}
       />
     );
-  }, [theme, me.userId, me.staffId, chatType, highlightId, toggleReaction, quickReact, burst, openMedia, openDocument, jumpToMessage, retry, vote, info, openMenu, selecting, selectedIds, toggleSelect, menuMessageId]);
+  }, [theme, me.staffId, chatType, highlightId, toggleReaction, quickReact, burst, dust, openMedia, openDocument, jumpToMessage, retry, vote, info, openMenu, selecting, selectedIds, toggleSelect, menuMessageId]);
 
   // Копия сообщения в меню — тот же вид, что в ленте, без жестов
   const renderMenuPreview = () => (menu ? (
+    <ReactionPeopleContext.Provider value={reactionPeople}>
     <MessageBubble
       message={menu.item.message}
       isMine={menu.item.mine}
       status={menu.item.status}
       isFirstInGroup={menu.item.isFirstInGroup}
       isLastInGroup={menu.item.isLastInGroup}
-      myUserId={me.userId}
       myStaffId={me.staffId}
       chatType={chatType}
       theme={theme}
       preview
     />
+    </ReactionPeopleContext.Provider>
   ) : null);
 
   // --- Поиск в чате ---
@@ -1397,7 +1425,8 @@ export default function ChatScreen({ navigation, route }) {
             {initialLoading ? (
               <ActivityIndicator style={[s.loader, { marginTop: headerHeight + 40 }]} size="large" color={theme.accent} />
             ) : (
-              <BurstMessageContext.Provider value={burst?.messageId ?? null}>
+              <BurstMessageContext.Provider value={burst?.messageId ?? dust?.messageId ?? null}>
+              <ReactionPeopleContext.Provider value={reactionPeople}>
               <FlatList
                 ref={listRef}
                 data={items}
@@ -1435,6 +1464,7 @@ export default function ChatScreen({ navigation, route }) {
                 ListHeaderComponent={loadingNewer ? <ActivityIndicator style={s.olderLoader} color={theme.accent} /> : null}
                 ListFooterComponent={loadingOlder ? <ActivityIndicator style={s.olderLoader} color={theme.accent} /> : null}
               />
+              </ReactionPeopleContext.Provider>
               </BurstMessageContext.Provider>
             )}
 
@@ -1720,7 +1750,7 @@ export default function ChatScreen({ navigation, route }) {
           isMine={Boolean(menu?.item.mine)}
           sideOffset={!isDirect && menu && !menu.item.mine ? 30 : 0}
           theme={theme}
-          myUserId={me.userId}
+          myStaffId={me.staffId}
           actions={actions}
           renderPreview={renderMenuPreview}
           onReact={(emoji, hasReacted) => toggleReaction(actionMessage, emoji, hasReacted)}

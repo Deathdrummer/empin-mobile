@@ -672,7 +672,7 @@ export const messengerAPI = {
   },
 
   // action — 'add' или 'remove': поставить или снять, а не переключить (на другом устройстве её могли уже
-  // поставить); старый сервер поле не знает и переключает
+  // поставить); без него (и на старом сервере) — переключатель
   addReaction: async (messageId, emoji, chatId = null, action = undefined) => {
     const response = await api.post('/messenger/message/reaction', {
       message_id: messageId,
