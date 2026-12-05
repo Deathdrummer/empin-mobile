@@ -10,6 +10,10 @@ import { isMessageAction } from '../utils/notificationActions';
 import { navigationRef } from '../services/navigationRef';
 import { isProductionNotice, productionNoticeTarget, taskOpenAction } from '../services/productionPush';
 import { setOpenChatsOnStart } from '../services/startScreen';
+import { clearMessengerSettings, setMessengerSettings } from '../services/messengerSettings';
+import { RESYNC_EVENT } from '../services/pusherResync';
+import { createLoadQueue } from '../utils/loadQueue';
+import { readNotificationIds } from '../utils/chatSync';
 
 const PRESENCE_INTERVAL_MS = 60000;
 
@@ -24,9 +28,20 @@ const openProductionNotice = (data) => {
   else if (target) navigationRef.dispatch(StackActions.popTo('MainTabs', { screen: 'Timesheet' }));
 };
 
+/** Прочитано на другом устройстве: уведомления этого чата в шторке больше не нужны (как при открытии чата) */
+const dismissReadNotifications = (chatId, lastReadId) => {
+  Notifications.getPresentedNotificationsAsync()
+    .then((list) => readNotificationIds(list, chatId, lastReadId)
+      .forEach((id) => Notifications.dismissNotificationAsync(id).catch(() => {})))
+    .catch(() => {});
+};
+
 /**
  * Мессенджер вне экранов чата:
- * - число непрочитанных (значок на вкладке и иконке) — после входа, при возврате в приложение и при новых сообщениях;
+ * - число непрочитанных (значок на вкладке и иконке) — после входа, при возврате в приложение, при новых сообщениях
+ *   и прочтении на другом своём устройстве;
+ * - настройки мессенджера (общие для веба и всех телефонов) — в общий источник services/messengerSettings: после входа,
+ *   при возврате в приложение, после восстановления связи и при изменении на другом устройстве;
  * - «в сети»: пока приложение открыто, раз в минуту отмечаемся на сервере;
  * - нажатие на уведомление о сообщении открывает нужный чат (в том числе при запуске приложения из уведомления),
  *   на уведомление «Производства» — задание или план-график.
@@ -38,6 +53,7 @@ export const useMessengerSync = (isLoggedIn) => {
   useEffect(() => {
     if (!isLoggedIn) {
       setTotalUnread(0);
+      clearMessengerSettings();
       return undefined;
     }
 
@@ -56,28 +72,51 @@ export const useMessengerSync = (isLoggedIn) => {
       if (AppState.currentState === 'active') messengerAPI.presence().catch(() => {});
     };
 
+    // Настройки могли поменять на другом устройстве; по очереди — ответ более раннего запроса не затрёт свежий
+    let active = true;
+    const loadSettings = createLoadQueue(async () => {
+      try {
+        const settings = await messengerAPI.getSettings();
+        if (!active) return;
+        setMessengerSettings(settings);
+        // Копия настройки первого экрана — для следующего запуска
+        setOpenChatsOnStart(Boolean(settings?.open_chats_on_start));
+      } catch {
+        // Без связи — прежние настройки
+      }
+    });
+
     refresh();
     ping();
     // Кнопки «Ответить» / «Прочитано» у уведомлений (iOS берёт их по категории из push) и ответы из
     // уведомлений, которые не ушли (не было связи, iOS усыпил приложение до отправки)
     ensureMessageCategory();
     flushReplies().catch(() => {});
-    // Настройка первого экрана могла поменяться на другом устройстве — копия для следующего запуска
-    messengerAPI.getSettings()
-      .then((settings) => setOpenChatsOnStart(Boolean(settings?.open_chats_on_start)))
-      .catch(() => {});
+    loadSettings();
     const presenceTimer = setInterval(ping, PRESENCE_INTERVAL_MS);
     const appState = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
         refresh();
         ping();
         flushReplies().catch(() => {});
+        loadSettings();
       }
     });
     const unsubscribe = subscribeMessengerEvents((name, data) => {
       // Открытый чат сам отмечает прочитанное и обновляет счётчик
       if (name === 'message.created' && Number(data?.chat_id) !== getActiveChatId()) refreshSoon();
       if (name === 'message.deleted' || name === 'messages.hidden' || name === 'chat.updated') refreshSoon();
+      if (name === 'chat.updated' && data?.settings) loadSettings();
+      // Прочитано на другом своём устройстве (новый сервер); своё прочтение открытого чата здесь уже учтено
+      if (name === 'chat.read_mine' && Number(data?.chat_id) !== getActiveChatId()) {
+        refreshSoon();
+        dismissReadNotifications(data?.chat_id, data?.last_read_id);
+      }
+      // Связь с Pusher восстановилась — события за обрыв потеряны
+      if (name === RESYNC_EVENT) {
+        refreshSoon();
+        loadSettings();
+      }
     });
     // Уведомление о сообщении, пришедшее при открытом приложении: значок на «Чатах» обновляется,
     // даже если соединение Pusher после возврата из фона ещё не восстановилось
@@ -86,6 +125,7 @@ export const useMessengerSync = (isLoggedIn) => {
     });
 
     return () => {
+      active = false;
       clearTimeout(timer);
       clearInterval(presenceTimer);
       appState.remove();

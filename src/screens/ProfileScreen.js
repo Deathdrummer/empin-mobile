@@ -13,6 +13,7 @@ import { setTotalUnread } from '../services/messengerStore';
 import { getChatSounds, setChatSounds } from '../services/chatSounds';
 import { pickAvatarPhoto } from '../services/profileMedia';
 import { setOpenChatsOnStart } from '../services/startScreen';
+import { setMessengerSettings, useMessengerSettings } from '../services/messengerSettings';
 import { avatarColor, palettes, setPalettePreference, setThemePreference, useTheme } from '../theme';
 import { getUserFacingError } from '../utils/userFacingError';
 import { Avatar } from '../components/chat/Avatar';
@@ -75,16 +76,24 @@ export default function ProfileScreen({ onLogout }) {
       .catch(() => {});
   }, []);
 
-  // Настройка общая для всех устройств — при каждом открытии берём с сервера
+  // Настройки общие для всех устройств — при каждом открытии берём с сервера; изменили на другом устройстве, пока
+  // профиль открыт, — переключатели обновляются из общего источника (его обновляет useMessengerSync)
+  const settings = useMessengerSettings();
+  useEffect(() => {
+    if (!settings) return;
+    if ('mute_objects' in settings) setMuteObjects(Boolean(settings.mute_objects));
+    if ('open_chats_on_start' in settings) setOpenChats(Boolean(settings.open_chats_on_start));
+    if ('avatar' in settings) setAvatar(settings.avatar ?? null);
+  }, [settings]);
+
   useFocusEffect(useCallback(() => {
+    // Ушли с экрана (в том числе выход из аккаунта) — ответ уже не нужен
     let cancelled = false;
     messengerAPI.getSettings()
       .then((data) => {
         if (cancelled) return;
-        setMuteObjects(Boolean(data?.mute_objects));
-        setOpenChats(Boolean(data?.open_chats_on_start));
+        setMessengerSettings(data);
         setOpenChatsOnStart(Boolean(data?.open_chats_on_start));
-        setAvatar(data?.avatar ?? null);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -96,6 +105,7 @@ export default function ProfileScreen({ onLogout }) {
   // Своя аватарка видна сразу и в профиле после перезапуска (до ответа сервера)
   const saveAvatar = (value) => {
     setAvatar(value);
+    setMessengerSettings({ avatar: value });
     setUser((current) => {
       const next = current ? { ...current, avatar: value } : current;
       if (next) AsyncStorage.setItem('user', JSON.stringify(next)).catch(() => {});
@@ -161,22 +171,26 @@ export default function ProfileScreen({ onLogout }) {
   const toggleOpenChats = async (value) => {
     setOpenChats(value);
     setOpenChatsOnStart(value);
+    setMessengerSettings({ open_chats_on_start: value });
     try {
       await messengerAPI.updateSettings({ open_chats_on_start: value });
     } catch (error) {
       setOpenChats(!value);
       setOpenChatsOnStart(!value);
+      setMessengerSettings({ open_chats_on_start: !value });
       Toast.show({ type: 'error', text1: 'Не удалось сохранить', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
     }
   };
 
   const toggleMuteObjects = async (value) => {
     setMuteObjects(value);
+    setMessengerSettings({ mute_objects: value });
     try {
       const data = await messengerAPI.updateSettings({ mute_objects: value });
       setTotalUnread(data.total_unread);
     } catch (error) {
       setMuteObjects(!value);
+      setMessengerSettings({ mute_objects: !value });
       Toast.show({ type: 'error', text1: 'Не удалось изменить звук', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
     }
   };

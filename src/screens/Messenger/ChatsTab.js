@@ -20,7 +20,7 @@ import * as Haptics from 'expo-haptics';
 import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
 import Toast from 'react-native-toast-message';
 import { messengerAPI } from '../../services/api';
-import { setTotalUnread, subscribeMessengerEvents } from '../../services/messengerStore';
+import { getActiveChatId, setTotalUnread, subscribeMessengerEvents } from '../../services/messengerStore';
 import { useDrafts } from '../../services/drafts';
 import { useCallContext } from '../../contexts/CallContext';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
@@ -32,6 +32,7 @@ import { PinIcon } from '../../components/chat/PinIcon';
 import { formatListTime, fullName, plural } from '../../utils/chatFormat';
 import NewChatModal from './NewChatModal';
 import { plainText } from '../../utils/richText';
+import { createLoadQueue } from '../../utils/loadQueue';
 
 // Запасное обновление, если Pusher недоступен: события реального времени обновляют список сразу
 const FALLBACK_REFRESH_MS = 30000;
@@ -84,13 +85,12 @@ export default function ChatsTab({ archive: archiveMode = false }) {
   const { closeThen: closeNewChatThen, onDismiss: onNewChatDismiss } = useAfterModalClose();
   const [typing, setTyping] = useState({});
   const [search, setSearch] = useState({ loading: false, chats: [], messages: [] });
-  const loadingRef = useRef(false);
   const reloadTimerRef = useRef(null);
   const openRowRef = useRef(null);
 
-  const loadChats = useCallback(async () => {
-    if (loadingRef.current) return;
-    loadingRef.current = true;
+  // Вызов во время загрузки не теряется: её ответ мог не застать изменение (закрепление в вебе, своё смахивание) —
+  // после неё список загружается ещё раз
+  const loadChats = useMemo(() => createLoadQueue(async () => {
     try {
       const data = await messengerAPI.getChats();
       setChats(data.chats || []);
@@ -98,11 +98,10 @@ export default function ChatsTab({ archive: archiveMode = false }) {
     } catch (error) {
       console.warn('[Messenger] Не удалось загрузить чаты:', error?.message ?? error);
     } finally {
-      loadingRef.current = false;
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }), []);
 
   // Возврат на экран (в том числе из переписки) — свежие непрочитанные и превью
   useFocusEffect(useCallback(() => {
@@ -111,7 +110,8 @@ export default function ChatsTab({ archive: archiveMode = false }) {
     return () => clearInterval(timer);
   }, [loadChats]));
 
-  // Новое сообщение, правка, прочтение — обновляем список (несколько событий подряд — одна загрузка)
+  // Новое сообщение, правка, прочтение, своё прочтение на другом устройстве, восстановление связи с Pusher —
+  // обновляем список (несколько событий подряд — одна загрузка)
   useEffect(() => {
     const unsubscribe = subscribeMessengerEvents((name, data) => {
       if (name === 'chat.typing') {
@@ -120,7 +120,10 @@ export default function ChatsTab({ archive: archiveMode = false }) {
         return;
       }
       if (name === 'chat.pinned') return;
-      if (name === 'message.created') {
+      // Своё прочтение открытого чата: список перечитается при возврате на него
+      if (name === 'chat.read_mine' && Number(data?.chat_id) === getActiveChatId()) return;
+      // Своё сообщение (с другого устройства) — собеседник печатать не перестал
+      if (name === 'message.created' && !data?.message?.self) {
         const chatId = Number(data?.chat_id);
         setTyping((current) => {
           if (!current[chatId]) return current;

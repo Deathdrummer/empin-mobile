@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -15,11 +16,13 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Toast from 'react-native-toast-message';
 import { messengerAPI } from '../../services/api';
 import { setTotalUnread, subscribeMessengerEvents } from '../../services/messengerStore';
+import { RESYNC_EVENT } from '../../services/pusherResync';
 import { useCallContext } from '../../contexts/CallContext';
 import { useTheme } from '../../theme';
 import { Avatar } from '../../components/chat/Avatar';
@@ -28,6 +31,8 @@ import { PinIcon } from '../../components/chat/PinIcon';
 import { formatLastSeen, fullName, mediaLabel, plural } from '../../utils/chatFormat';
 import { getUserFacingError } from '../../utils/userFacingError';
 import { plainText } from '../../utils/richText';
+import { createLoadQueue } from '../../utils/loadQueue';
+import { isPinnedIn, withoutPinned } from '../../utils/chatSync';
 import { StaffPicker } from './NewChatModal';
 
 /**
@@ -46,23 +51,51 @@ export default function ChatInfoScreen({ navigation, route }) {
   const [busy, setBusy] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
-  const load = useCallback(async () => {
+  const infoRef = useRef(null);
+  infoRef.current = info;
+
+  // По очереди: ответ более раннего запроса не затирает более свежий, вызов во время загрузки не теряется
+  const load = useMemo(() => createLoadQueue(async () => {
     try {
       setInfo(await messengerAPI.getChatInfo(chatId));
     } catch (error) {
       if (error?.response?.status === 404) navigation.popToTop();
     }
-  }, [chatId, navigation]);
+  }), [chatId, navigation]);
+
+  // Возврат на экран и из фона: «Без звука», участников и закреплённые могли изменить в вебе или на другом телефоне
+  useFocusEffect(useCallback(() => {
+    load();
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') load();
+    });
+    return () => appState.remove();
+  }, [load]));
 
   useEffect(() => {
-    load();
     AsyncStorage.getItem('user')
       .then((raw) => setMyStaffId(raw ? JSON.parse(raw)?.staff_id ?? null : null))
       .catch(() => {});
     return subscribeMessengerEvents((name, data) => {
-      if (Number(data?.chat_id) === Number(chatId) && (name === 'chat.updated' || name === 'chat.pinned')) load();
+      // Связь с Pusher восстановилась — события за обрыв потеряны
+      if (name === RESYNC_EVENT) {
+        load();
+        return;
+      }
+      // «Чаты объектов без звука» изменили на другом устройстве — у чата объекта меняется «Без звука»
+      if (name === 'chat.updated' && data?.settings && chatType === 'object') {
+        load();
+        return;
+      }
+      if (Number(data?.chat_id) !== Number(chatId)) return;
+      if (name === 'chat.updated' || name === 'chat.pinned') load();
+      // Удалённое или скрытое закреплённое не висит в списке (старый сервер не шлёт после этого chat.pinned)
+      else if (name === 'message.deleted') setInfo((current) => withoutPinned(current, [data.message_id]));
+      else if (name === 'messages.hidden') setInfo((current) => withoutPinned(current, data.message_ids));
+      // Исправили закреплённое — текст в списке с сервера
+      else if (name === 'message.updated' && isPinnedIn(infoRef.current, data.message?.id ?? data.message_id)) load();
     });
-  }, [chatId, load]);
+  }, [chatId, chatType, load]);
 
   const isGroup = chatType === 'group';
   const isObject = chatType === 'object';

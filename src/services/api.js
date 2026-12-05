@@ -547,6 +547,8 @@ export const messengerAPI = {
         formData.append('reply_to_id', replyToId);
       }
       mentionIds.forEach((id) => formData.append('mention_ids[]', id));
+      // По ключу экран узнаёт своё сообщение в событии message.created, повтор не задваивает отправку
+      if (clientKey) formData.append('client_key', clientKey);
 
       // Добавляем все медиа файлы в FormData
       mediaArray.forEach((media, index) => {
@@ -663,11 +665,14 @@ export const messengerAPI = {
     return response.data;
   },
 
-  addReaction: async (messageId, emoji, chatId = null) => {
+  // action — 'add' или 'remove': поставить или снять, а не переключить (на другом устройстве её могли уже
+  // поставить); старый сервер поле не знает и переключает
+  addReaction: async (messageId, emoji, chatId = null, action = undefined) => {
     const response = await api.post('/messenger/message/reaction', {
       message_id: messageId,
       emoji,
       chat_id: chatId || undefined,
+      action,
     });
     return response.data;
   },
@@ -676,6 +681,7 @@ export const messengerAPI = {
     const response = await api.post('/messenger/message/reaction', {
       message_id: messageId,
       emoji,
+      action: 'remove',
     });
     return response.data;
   },

@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { emitMessengerEvent } from './messengerStore';
 import { SERVER_URL } from './api';
+import { createResync, RESYNC_EVENT } from './pusherResync';
 import {
   authRetryDelay,
   CALL_EVENTS,
@@ -68,6 +69,14 @@ const reconnect = createReconnect({
   appState: () => AppState.currentState,
 });
 
+// Канал снова подписан после обрыва — экраны мессенджера перечитывают данные (события за обрыв потеряны)
+const resync = createResync(() => emitMessengerEvent(RESYNC_EVENT, {}));
+
+const onConnectionStateChange = (current) => {
+  resync.onConnectionState(current);
+  reconnect.onConnectionState(current);
+};
+
 /**
  * Получить/инициализировать Pusher instance.
  * Создаётся один раз — singleton.
@@ -83,12 +92,13 @@ export const getPusher = async () => {
   try {
     const pusher = Pusher.getInstance();
     reconnect.start();
+    resync.reset();
     await pusher.init({
       apiKey: PUSHER_APP_KEY,
       cluster: PUSHER_CLUSTER,
       useTLS: true,
       onAuthorizer: authorizeChannel,
-      onConnectionStateChange: reconnect.onConnectionState,
+      onConnectionStateChange,
     });
 
     await pusher.connect();
@@ -128,6 +138,8 @@ export const subscribeToCalls = async (staffId, handlers) => {
         case 'message.deleted':
         case 'messages.hidden':
         case 'chat.read':
+        // Своё прочтение на другом устройстве (новый сервер): счётчики и уведомления этого чата
+        case 'chat.read_mine':
         case 'chat.typing':
         case 'chat.pinned':
         case 'chat.updated':
@@ -137,8 +149,10 @@ export const subscribeToCalls = async (staffId, handlers) => {
           break;
       }
     },
+    // Приходит и при повторной подписке после переподключения
     onSubscriptionSucceeded: () => {
       console.log('[Pusher] Subscribed to', channelName);
+      resync.onSubscribed();
     },
     onSubscriptionError: (channelName, message, error) => {
       console.error('[Pusher] Subscription error:', channelName, message, error);
@@ -151,6 +165,7 @@ export const subscribeToCalls = async (staffId, handlers) => {
  */
 export const unsubscribeFromCalls = async (staffId) => {
   if (!pusherInstance) return;
+  resync.reset();
   try {
     await pusherInstance.unsubscribe({ channelName: userChannel(staffId) });
   } catch (e) {
@@ -166,6 +181,7 @@ export const disconnectPusher = async () => {
   const pusher = pusherInstance;
   pusherInstance = null;
   reconnect.stop();
+  resync.reset();
   try {
     await pusher.disconnect();
   } catch (e) {

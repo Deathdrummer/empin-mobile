@@ -43,6 +43,11 @@ import { appendSearchPage, firstSearchPage, searchCursor } from '../../utils/cha
 import { isReadByOthers, readersOf } from '../../utils/readReceipts';
 import { nextReactions } from '../../utils/reactions';
 import { canChangeMessage, finishesEdit, removeInParts } from '../../utils/chatEdit';
+import { createLoadQueue } from '../../utils/loadQueue';
+import {
+  applyPinnedFlags, isOwnRead, matchOwnMessage, mergeLatestArgs, newClientKey, reactionAction, withoutPinned,
+} from '../../utils/chatSync';
+import { RESYNC_EVENT } from '../../services/pusherResync';
 import { useTheme, withAlpha } from '../../theme';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
@@ -239,7 +244,6 @@ export default function ChatScreen({ navigation, route }) {
   const scrolledAwayRef = useRef(false);
   const markReadTimerRef = useRef(null);
   const lastMarkedRef = useRef(0);
-  const syncingRef = useRef(false);
   // Открыто окно истории вокруг найденного сообщения: свежие сообщения ниже ещё не загружены
   const detachedRef = useRef(false);
   const textRef = useRef('');
@@ -251,6 +255,8 @@ export default function ChatScreen({ navigation, route }) {
   const pendingJumpRef = useRef(null);
   // Удалённые на этом экране (у меня или у всех)
   const goneIdsRef = useRef(new Set());
+  // Ключи своих отправок, о которых сервер уже сообщил событием (сообщение на сервере есть)
+  const deliveredKeysRef = useRef(new Set());
   // Сколько пролистано от низа ленты (она перевёрнута: 0 — самое новое внизу)
   const scrollOffsetRef = useRef(0);
 
@@ -297,11 +303,12 @@ export default function ChatScreen({ navigation, route }) {
     }
   }, []);
 
-  const loadLatest = useCallback(async (targetChatId, { replace = false } = {}) => {
-    if (!targetChatId || syncingRef.current) return;
+  // Вызов во время загрузки (длинное сообщение пришло без текста, пересылка сюда) не теряется: её страница могла
+  // его не застать — после неё лента загружается ещё раз
+  const loadLatest = useMemo(() => createLoadQueue(async (targetChatId, { replace = false } = {}) => {
+    if (!targetChatId) return;
     // Пока открыто окно найденного сообщения, свежая страница его не заменяет
     if (!replace && detachedRef.current) return;
-    syncingRef.current = true;
     try {
       const data = await messengerAPI.getMessagesPage(targetChatId, { limit: PAGE_SIZE });
       // Страница могла уйти до того, как сервер принял удаление, — удалённое не возвращаем
@@ -341,10 +348,9 @@ export default function ChatScreen({ navigation, route }) {
         });
       }
     } finally {
-      syncingRef.current = false;
       setInitialLoading(false);
     }
-  }, [applyPage]);
+  }, mergeLatestArgs), [applyPage]);
 
   /**
    * Окно истории вокруг сообщения: переход из поиска, к закреплённому или к цитате.
@@ -577,6 +583,12 @@ export default function ChatScreen({ navigation, route }) {
   useEffect(() => {
     if (!chatId) return undefined;
     return subscribeMessengerEvents((name, data) => {
+      // Связь с Pusher восстановилась — события за обрыв потеряны
+      if (name === RESYNC_EVENT) {
+        loadLatest(chatId);
+        loadInfo(chatId);
+        return;
+      }
       if (Number(data?.chat_id) !== Number(chatId)) return;
 
       if (name === 'message.created' || name === 'message.updated') {
@@ -584,24 +596,34 @@ export default function ChatScreen({ navigation, route }) {
           loadLatest(chatId);
           return;
         }
+        // Своё (новый сервер шлёт и на устройства автора): отправленное здесь же или с другого своего устройства
+        const mine = isMine(data.message);
         if (name === 'message.created') {
-          setPeerTyping(null);
+          if (!mine) setPeerTyping(null);
           // Упомянули меня, пока я листаю историю, — сообщение на кнопке «@»
           const mentionsMe = (data.message.mentions || []).map(Number).includes(Number(me.staffId));
           if (mentionsMe && (scrolledAwayRef.current || detachedRef.current)) {
             setMentionIds((current) => (current.includes(data.message.id) ? current : [...current, data.message.id]));
           }
-          // В окне старой истории новое сообщение не вставляем — иначе была бы дыра; показываем счётчик
+          // В окне старой истории новое сообщение не вставляем — иначе была бы дыра; показываем счётчик (своё не считаем)
           if (detachedRef.current) {
-            setNewWhileAway((count) => count + 1);
+            if (!mine) setNewWhileAway((count) => count + 1);
             return;
           }
-          if (scrolledAwayRef.current) setNewWhileAway((count) => count + 1);
+          if (scrolledAwayRef.current && !mine) setNewWhileAway((count) => count + 1);
+          if (mine && data.message.client_key) deliveredKeysRef.current.add(data.message.client_key);
         }
         const incoming = name === 'message.created' ? { ...data.message, _appear: true } : data.message;
-        setMessages((current) => (name === 'message.updated' && !current.some((item) => item.id === data.message.id)
-          ? current
-          : mergeMessages(current, [incoming])));
+        setMessages((current) => {
+          if (name === 'message.updated') {
+            return current.some((item) => item.id === data.message.id) ? mergeMessages(current, [incoming]) : current;
+          }
+          // Событие о своём отправляемом могло прийти раньше ответа на отправку — без второго пузыря
+          const own = matchOwnMessage(current, data.message, mine);
+          if (own?.skip) return current;
+          if (own?.replace) return mergeMessages(current.filter((message) => message.id !== own.replace), [data.message]);
+          return mergeMessages(current, [incoming]);
+        });
       } else if (name === 'message.deleted') {
         // В чате объекта удалённое остаётся пометкой: в цитате ответов — «Сообщение удалено»
         setMessages((current) => current
@@ -609,25 +631,26 @@ export default function ChatScreen({ navigation, route }) {
           .map((message) => (isObject && message.reply_to?.id === data.message_id
             ? { ...message, reply_to: { ...message.reply_to, deleted: true } }
             : message)));
+        // Удалённое закреплённое — и из плашки (старый сервер не шлёт после удаления chat.pinned)
+        setInfo((current) => withoutPinned(current, [data.message_id]));
       } else if (name === 'messages.hidden') {
         // «Удалить у меня» на другом моём устройстве
         dropMessages(data.message_ids || []);
       } else if (name === 'chat.read') {
+        // Своё прочтение (с другого устройства) — не «прочитано собеседником»
+        if (isOwnRead(data, me.staffId)) return;
         if (isGroup || isObject) setMembersRead((current) => ({ ...current, [data.reader_id]: Math.max(current[data.reader_id] ?? 0, data.last_read_id ?? 0) }));
         else setPeerLastReadId((current) => Math.max(current ?? 0, data.last_read_id ?? 0));
       } else if (name === 'chat.typing') {
         setPeerTyping({ name: data.name, until: Date.now() + TYPING_VISIBLE_MS });
       } else if (name === 'chat.pinned') {
         setInfo((current) => (current ? { ...current, pinned_messages: data.pinned_messages || [] } : current));
-        const pinnedIds = new Set((data.pinned_messages || []).map((item) => item.id));
-        setMessages((current) => current.map((message) => (Boolean(message.pinned) !== pinnedIds.has(message.id)
-          ? { ...message, pinned: pinnedIds.has(message.id) }
-          : message)));
+        setMessages((current) => applyPinnedFlags(current, data));
       } else if (name === 'chat.updated') {
         loadInfo(chatId);
       }
     });
-  }, [chatId, loadLatest, loadInfo, isGroup, isObject, me.staffId, dropMessages]);
+  }, [chatId, loadLatest, loadInfo, isGroup, isObject, isMine, me.staffId, dropMessages]);
 
   // «печатает…» гаснет само
   useEffect(() => {
@@ -671,6 +694,8 @@ export default function ChatScreen({ navigation, route }) {
       const hasUpload = payload.files?.length > 0;
       const saved = await messengerAPI.addMessage(chatId, payload.text, payload.replyToId, payload.files, {
         mentionIds: payload.mentionIds,
+        // Тот же ключ и при повторе: сервер не отправит второй раз, событие о сообщении заменит эту копию
+        clientKey: payload.clientKey,
         onUploadProgress: hasUpload
           ? (event) => event.total && setProgress({ stage: 'upload', value: event.loaded / event.total })
           : undefined,
@@ -679,6 +704,8 @@ export default function ChatScreen({ navigation, route }) {
       // Звук — когда сообщение дошло до сервера, как в Telegram
       playMessageSent();
     } catch (error) {
+      // Событие о сообщении уже пришло и заменило копию: на сервере оно есть, хотя ответ не дошёл
+      if (deliveredKeysRef.current.has(payload.clientKey)) return;
       setMessages((current) => current.map((message) => (message.id === localId
         ? { ...message, _status: 'failed', _progress: undefined, _payload: payload }
         : message)));
@@ -720,9 +747,10 @@ export default function ChatScreen({ navigation, route }) {
     if (detachedRef.current) await backToLatest();
 
     const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const payload = { text: messageText.trim(), replyToId: replyTo?.id ?? null, files, mentionIds };
+    const payload = { text: messageText.trim(), replyToId: replyTo?.id ?? null, files, mentionIds, clientKey: newClientKey() };
     const optimistic = {
       id: localId,
+      _clientKey: payload.clientKey,
       localTime: Date.now(),
       chat_id: chatId,
       from_id: me.staffId,
@@ -799,7 +827,7 @@ export default function ChatScreen({ navigation, route }) {
     const optimistic = nextReactions(before, me.userId, emoji, hasReacted);
     setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: optimistic } : item)));
     try {
-      const data = await messengerAPI.addReaction(message.id, emoji, chatId);
+      const data = await messengerAPI.addReaction(message.id, emoji, chatId, reactionAction(hasReacted));
       if (data?.reactions) {
         setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: data.reactions } : item)));
       }
@@ -1707,7 +1735,7 @@ export default function ChatScreen({ navigation, route }) {
           onForwarded={(data) => {
             setForwardIds(null);
             clearSelection();
-            // Пересланное в этот же чат появится сразу (себе событие не приходит)
+            // Пересланное в этот же чат появится сразу (старый сервер себе событие не шлёт)
             if ((data?.chat_ids || []).map(Number).includes(Number(chatId))) loadLatest(chatId);
           }}
         />

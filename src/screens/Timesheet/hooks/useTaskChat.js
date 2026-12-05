@@ -7,6 +7,7 @@ import {
 } from '../../../services/taskChat';
 import { needsPreparation, prepareMediaForUpload } from '../../../services/mediaPrepare';
 import { subscribeMessengerEvents } from '../../../services/messengerStore';
+import { RESYNC_EVENT } from '../../../services/pusherResync';
 import { getUserFacingError } from '../../../utils/userFacingError';
 import { isOfflineError, taskOfChatEvent } from '../../../utils/tasks';
 
@@ -74,9 +75,10 @@ export const useTaskChat = (meStaffId) => {
     load(taskId);
   }, [load]);
 
-  // Сообщение задания написали, изменили или удалили на сайте, в «Чатах» или на другом телефоне — открытая переписка перечитывается
+  // Сообщение задания написали, изменили или удалили на сайте, в «Чатах» или на другом телефоне — открытая переписка перечитывается;
+  // после восстановления связи с Pusher — тоже (события за обрыв потеряны)
   useEffect(() => subscribeMessengerEvents((name, data) => {
-    const taskId = taskOfChatEvent(name, data);
+    const taskId = name === RESYNC_EVENT ? expandedRef.current : taskOfChatEvent(name, data);
     if (taskId && Number(taskId) === Number(expandedRef.current)) load(taskId);
   }), [load]);
 
