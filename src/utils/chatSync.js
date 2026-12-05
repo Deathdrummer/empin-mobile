@@ -4,6 +4,8 @@
  * закрепление — с message_id и pinned. Старый сервер этого не делает: всё здесь работает и без новых полей.
  */
 
+import { dropPinned } from './pinnedMessages.js';
+
 const isLocal = (message) => typeof message?.id !== 'number';
 const textOf = (message) => String(message?.message ?? '').trim();
 const mediaCount = (message) => (Array.isArray(message?.media) ? message.media.length : 0);
@@ -67,9 +69,8 @@ export const applyPinnedFlags = (messages, data) => {
 
 /** Сведения о чате без удалённых или скрытых сообщений среди закреплённых; без изменений — те же сведения */
 export const withoutPinned = (info, messageIds) => {
-  const gone = new Set((messageIds || []).map(Number));
-  if (!info?.pinned_messages?.some((item) => gone.has(Number(item.id)))) return info;
-  return { ...info, pinned_messages: info.pinned_messages.filter((item) => !gone.has(Number(item.id))) };
+  const list = dropPinned(info?.pinned_messages, messageIds);
+  return list === info?.pinned_messages ? info : { ...info, pinned_messages: list };
 };
 
 /** Сообщение среди закреплённых в сведениях о чате */

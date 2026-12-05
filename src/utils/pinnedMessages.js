@@ -130,6 +130,14 @@ export const knownAfterEvent = (known, name, data) => {
   return unchanged;
 };
 
+/**
+ * Связь с Pusher восстановилась (события за обрыв потеряны): загруженные копии вида закреплённых могли устареть
+ * (правка, реакции, удаление) — какие id загрузить заново
+ */
+export const pinnedIdsAfterResync = (known) => Object.keys(known || {})
+  .filter((id) => known[id] !== undefined)
+  .map(Number);
+
 // В меню сообщения из вида закреплённых этого нет (как в вебе): ответить и «Прочитали»; выбор — для ленты чата
 const NOT_IN_PINNED_MENU = new Set(['reply', 'readers', 'select']);
 

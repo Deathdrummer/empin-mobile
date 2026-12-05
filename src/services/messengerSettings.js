@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
  * Один источник для экранов. Сюда кладёт ответ сервера useMessengerSync — после входа, при возврате из фона,
  * после переподключения Pusher и по chat.updated {settings:true} (изменили на другом устройстве), — и экран,
  * сохранивший настройку, — ответ своего POST. null — ещё не загружены.
+ * Скорости голосовых и видео отсюда берёт services/mediaSpeeds (и сам кладёт сюда свою правку и ответ своего POST).
  */
 let settings = null;
 const listeners = new Set();

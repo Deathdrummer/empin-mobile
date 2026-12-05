@@ -38,6 +38,7 @@ import { AudioPlayerProvider } from './src/contexts/AudioPlayerContext';
 import { VoicePlayerOverlay } from './src/components/chat/VoicePlayerBar';
 import { resetVoicePlayer } from './src/services/voicePlayer';
 import { resetMediaSpeedsSync } from './src/services/mediaSpeeds';
+import { clearMessengerSettings } from './src/services/messengerSettings';
 import { useMessengerSync } from './src/hooks/useMessengerSync';
 import { navigationRef } from './src/services/navigationRef';
 import { GlobalCallModal } from './src/components/messenger/GlobalCallModal';
@@ -89,9 +90,11 @@ export default function App() {
   useMessengerSync(isLoggedIn);
 
   const clearSession = useCallback(async ({ notifyServer = false } = {}) => {
-    // Голосовое прежнего сотрудника не звучит на экране входа; его неотправленная скорость не уходит от имени следующего
+    // Голосовое прежнего сотрудника не звучит на экране входа; его неотправленная скорость не уходит от имени следующего,
+    // его настройки мессенджера (общий источник) не видны следующему
     resetVoicePlayer();
     resetMediaSpeedsSync();
+    clearMessengerSettings();
     try {
       if (notifyServer) {
         await Promise.allSettled([

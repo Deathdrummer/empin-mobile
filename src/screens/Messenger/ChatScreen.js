@@ -599,9 +599,7 @@ export default function ChatScreen({ navigation, route }) {
     // Играющее голосовое удалённого сообщения останавливается
     stopVoiceOf([...ids]);
     setMessages((current) => current.filter((message) => !ids.has(Number(message.id))));
-    setInfo((current) => (current?.pinned_messages?.some((item) => ids.has(Number(item.id)))
-      ? { ...current, pinned_messages: current.pinned_messages.filter((item) => !ids.has(Number(item.id))) }
-      : current));
+    setInfo((current) => withoutPinned(current, [...ids]));
     setSelectedIds((current) => (current.some((id) => ids.has(Number(id))) ? current.filter((id) => !ids.has(Number(id))) : current));
   }, []);
 
@@ -672,7 +670,8 @@ export default function ChatScreen({ navigation, route }) {
       } else if (name === 'chat.typing') {
         setPeerTyping({ name: data.name, until: Date.now() + TYPING_VISIBLE_MS });
       } else if (name === 'chat.pinned') {
-        setInfo((current) => (current ? { ...current, pinned_messages: data.pinned_messages || [] } : current));
+        // Без списка в событии (только message_id и pinned:false) — убрать откреплённое из прежнего
+        setInfo((current) => (current ? { ...current, pinned_messages: nextPinnedList(current.pinned_messages, data) } : current));
         setMessages((current) => applyPinnedFlags(current, data));
       } else if (name === 'chat.updated') {
         loadInfo(chatId);
@@ -1809,6 +1808,8 @@ export default function ChatScreen({ navigation, route }) {
         </View>
 
         {pinnedListOpen && pinned.length ? (
+          // Аватары поставивших реакции — те же люди, что в ленте
+          <ReactionPeopleContext.Provider value={reactionPeople}>
           <PinnedMessagesView
             chatId={chatId}
             chatType={chatType}
@@ -1819,6 +1820,7 @@ export default function ChatScreen({ navigation, route }) {
             isMine={isMine}
             statusOf={pinnedStatusOf}
             menuMessageId={menuMessageId}
+            dust={dust}
             onOpen={openFromPinnedList}
             onLongPress={openPinnedMenu}
             onReactionPress={toggleReaction}
@@ -1828,6 +1830,7 @@ export default function ChatScreen({ navigation, route }) {
             onUnpinAll={unpinAll}
             onClose={closePinnedList}
           />
+          </ReactionPeopleContext.Provider>
         ) : null}
 
         <MessageContextMenu

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { Easing, SlideInRight, SlideOutRight } from 'react-native-reanimated';
@@ -7,6 +7,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Toast from 'react-native-toast-message';
 import { messengerAPI } from '../../services/api';
 import { subscribeMessengerEvents } from '../../services/messengerStore';
+import { RESYNC_EVENT } from '../../services/pusherResync';
 import { useTheme, useThemedStyles, withAlpha } from '../../theme';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
@@ -14,6 +15,7 @@ import {
   buildPinnedRows,
   knownAfterEvent,
   pickMessage,
+  pinnedIdsAfterResync,
   pinnedIdsToLoad,
   pinnedInOrder,
   pinnedListTitle,
@@ -34,6 +36,19 @@ const LIST_GAP = 18;
 // Как у ChatScreen: на Android без панели навигации низ экрана — зона жеста «домой»
 const ANDROID_GESTURE_GAP = 16;
 
+// Сообщение, у которого рассыпается снятая мной реакция: его ячейка поверх соседних (как ChatCell в ChatScreen)
+const DustMessageContext = createContext(null);
+const PinnedCell = ({ item, style, onLayout, onFocusCapture, children }) => {
+  const dustMessageId = useContext(DustMessageContext);
+  const lifted = dustMessageId != null && item?.type === 'message' && item.message.id === dustMessageId;
+  return (
+    <View style={lifted ? [style, cellAbove] : style} onLayout={onLayout} onFocusCapture={onFocusCapture}>
+      {children}
+    </View>
+  );
+};
+const cellAbove = Platform.select({ android: { elevation: 1 }, default: { zIndex: 1 } });
+
 /**
  * Вид «N закреплённых сообщений» поверх чата вместе с шапкой (как в вебе, PinnedList.tsx): те же пузыри по времени
  * сообщения, касание — к сообщению в чате, активное (с полоски) подсвечено; внизу — «Открепить все».
@@ -52,6 +67,8 @@ export default function PinnedMessagesView({
   isMine,
   statusOf,
   menuMessageId,
+  // Снятая мной последняя такая реакция (рассыпается, как в ленте)
+  dust,
   onOpen,
   onLongPress,
   onReactionPress,
@@ -122,8 +139,16 @@ export default function PinnedMessagesView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [error]);
 
-  // Правка, реакции, удаление закреплённого с других устройств и у других участников
+  // Правка, реакции, удаление закреплённого с других устройств и у других участников;
+  // после восстановления связи — загруженные заново (события за обрыв потеряны)
   useEffect(() => subscribeMessengerEvents((name, data) => {
+    if (name === RESYNC_EVENT) {
+      const stale = pinnedIdsAfterResync(knownRef.current);
+      if (!stale.length) return;
+      stale.forEach((id) => staleRef.current.add(id));
+      setReload((value) => value + 1);
+      return;
+    }
     if (Number(data?.chat_id) !== Number(chatId)) return;
     const { refresh } = knownAfterEvent(knownRef.current, name, data);
     setKnown((current) => knownAfterEvent(current, name, data).known);
@@ -222,6 +247,7 @@ export default function PinnedMessagesView({
         myStaffId={me.staffId}
         chatType={chatType}
         highlighted={highlight?.id === row.message.id ? highlight.at : 0}
+        dust={dust?.messageId === row.message.id ? dust : null}
         theme={theme}
         onLongPress={(message, measure) => onLongPress(row, measure)}
         onReactionPress={onReactionPress}
@@ -233,7 +259,7 @@ export default function PinnedMessagesView({
         hidden={menuMessageId === row.message.id}
       />
     );
-  }, [s, me.staffId, chatType, highlight, theme, onLongPress, onReactionPress, onOpenMedia, onOpenDocument, onOpen, onVote, openRow, menuMessageId]);
+  }, [s, me.staffId, chatType, highlight, dust, theme, onLongPress, onReactionPress, onOpenMedia, onOpenDocument, onOpen, onVote, openRow, menuMessageId]);
 
   const [headerHeight, setHeaderHeight] = useState(insets.top + 64);
   const [bottomHeight, setBottomHeight] = useState(70);
@@ -247,12 +273,14 @@ export default function PinnedMessagesView({
       <ChatBackground />
 
       {ready ? (
+        <DustMessageContext.Provider value={dust?.messageId ?? null}>
         <FlatList
           ref={listRef}
           data={rows}
           inverted
           keyExtractor={(row) => row.key}
           renderItem={renderItem}
+          CellRendererComponent={PinnedCell}
           // Закреплённых не больше 10, с плашками дат — все строки сразу: прокрутка к активному без промаха
           initialNumToRender={PINNED_LIMIT * 2 + 2}
           contentContainerStyle={{ paddingTop: bottomHeight + LIST_GAP, paddingBottom: headerHeight + 8 }}
@@ -263,6 +291,7 @@ export default function PinnedMessagesView({
             if (retry) setTimeout(() => listRef.current?.scrollToIndex(request.params), SCROLL_RETRY_MS);
           }}
         />
+        </DustMessageContext.Provider>
       ) : null}
 
       {!ready && !error ? <ActivityIndicator style={[s.loader, { marginTop: headerHeight + 40 }]} size="large" color={theme.accent} /> : null}

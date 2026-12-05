@@ -2,6 +2,8 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { messengerAPI } from './api';
+import { getMessengerSettings, setMessengerSettings, subscribeMessengerSettings } from './messengerSettings';
+import { RESYNC_EVENT } from './pusherResync';
 import { subscribeMessengerEvents } from './messengerStore';
 import { mergeServerSpeeds, parseSpeed, settlePending, speedsPayload } from '../utils/voicePlayback';
 
@@ -10,7 +12,9 @@ import { mergeServerSpeeds, parseSpeed, settlePending, speedsPayload } from '../
  * хранятся в настройках мессенджера на сервере (voice_speed / video_speed). На телефоне — копия
  * (@audio_playback_rate / @video_playback_rate) для первого кадра и для работы без связи.
  * Старый сервер без этих полей — скорость только на этом телефоне, как раньше.
- * Правка без связи помечается и уходит на сервер при следующей связи (до чтения настроек с сервера).
+ * С сервера скорости приходят через общий источник настроек мессенджера (messengerSettings: его наполняет
+ * useMessengerSync — вход, возврат из фона, chat.updated {settings:true}, восстановление связи; профиль; ответ POST),
+ * своего запроса настроек здесь нет. Правка без связи помечается и уходит на сервер при следующей связи.
  */
 const STORAGE_KEYS = { voice: '@audio_playback_rate', video: '@video_playback_rate' };
 const PENDING_KEY = '@media_speeds_pending';
@@ -80,12 +84,21 @@ export const useMediaSpeedsLoaded = () => useSyncExternalStore(subscribe, () => 
 export const subscribeMediaSpeeds = subscribe;
 
 /**
- * Настройки мессенджера с сервера (GET/POST settings): скорости берутся, если сервер их знает.
- * Для общего источника настроек мессенджера: он может звать это со своим ответом вместо своего запроса.
+ * Настройки мессенджера с сервера (GET/POST settings): скорости берутся, если сервер их знает;
+ * своя неотправленная правка важнее.
  */
 export const applyServerSpeeds = (settings) => {
   apply(mergeServerSpeeds(speeds, settings, pending));
 };
+
+// Общий источник настроек → скорости. После чтения копии с телефона: иначе она затёрла бы пришедшие с сервера.
+// Выход из аккаунта (null) скорости не трогает: копия остаётся до настроек следующего входа
+subscribeMessengerSettings(() => {
+  restored.then(() => {
+    const settings = getMessengerSettings();
+    if (settings) applyServerSpeeds(settings);
+  });
+});
 
 const push = async () => {
   if (pushing) {
@@ -102,7 +115,8 @@ const push = async () => {
     if (started !== session) return;
     pending = settlePending(pending, sent);
     savePending();
-    applyServerSpeeds(settings);
+    // Ответ — все настройки: в общий источник (оттуда и скорости)
+    setMessengerSettings(settings);
   } catch (error) {
     // Сервер отказал (не связь) — повторять бесполезно; без связи правка уйдёт при следующей связи
     const status = error?.response?.status;
@@ -124,30 +138,24 @@ const schedulePush = () => {
   pushTimer = setTimeout(push, PUSH_DELAY_MS);
 };
 
-/** Выбор на этом телефоне: сразу на экране и в копии, на сервер — через PUSH_DELAY_MS */
+/**
+ * Выбор на этом телефоне: сразу на экране, в копии и в общем источнике настроек; на сервер — частичным POST
+ * (только эта скорость) через PUSH_DELAY_MS
+ */
 export const setMediaSpeed = (kind, rate) => {
   const value = parseSpeed(rate);
   if (!STORAGE_KEYS[kind] || value === null) return;
   pending = { ...pending, [kind]: value };
   savePending();
   apply({ [kind]: value });
+  setMessengerSettings(speedsPayload({ [kind]: value }));
   schedulePush();
 };
 
-/** Перечитать с сервера; своя неотправленная правка уходит первой */
-export const refreshMediaSpeeds = async () => {
+/** Своя неотправленная правка (сделана без связи или до выхода из фона) — на сервер */
+export const flushMediaSpeeds = async () => {
   await restored;
-  if (Object.keys(pending).length) {
-    push();
-    return;
-  }
-  const started = session;
-  try {
-    const settings = await messengerAPI.getSettings();
-    if (started === session) applyServerSpeeds(settings);
-  } catch {
-    // Без связи — остаётся копия на телефоне
-  }
+  if (Object.keys(pending).length) push();
 };
 
 /** Выход из аккаунта: неотправленная правка прежнего сотрудника не уходит от имени следующего */
@@ -160,23 +168,23 @@ export const resetMediaSpeedsSync = () => {
 };
 
 /**
- * Скорости с сервера: при входе, при возврате в приложение и по chat.updated {settings:true}
- * (изменили на другом устройстве или в вебе).
+ * Неотправленная правка скорости — на сервер: при входе, при возврате в приложение и после восстановления связи.
+ * Чтение скоростей с сервера — через общий источник настроек (см. выше).
  */
 export const useMediaSpeedsSync = (isLoggedIn) => {
   useEffect(() => {
     if (!isLoggedIn) return undefined;
     let timer = null;
-    const refreshSoon = () => {
+    const flushSoon = () => {
       clearTimeout(timer);
-      timer = setTimeout(refreshMediaSpeeds, 300);
+      timer = setTimeout(flushMediaSpeeds, 300);
     };
-    refreshMediaSpeeds();
-    const unsubscribe = subscribeMessengerEvents((name, data) => {
-      if (name === 'chat.updated' && data?.settings) refreshSoon();
+    flushMediaSpeeds();
+    const unsubscribe = subscribeMessengerEvents((name) => {
+      if (name === RESYNC_EVENT) flushSoon();
     });
     const appState = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refreshSoon();
+      if (state === 'active') flushSoon();
     });
     return () => {
       clearTimeout(timer);
