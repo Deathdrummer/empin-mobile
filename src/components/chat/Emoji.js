@@ -34,10 +34,13 @@ export const Emoji = ({ emoji, size, textStyle }) => {
   );
 };
 
+// Android 14+ переводит крупный шрифт и место под картинку в строке нелинейно (FontScaleConverter)
+const NONLINEAR_FONT_SCALE = Platform.OS === 'android' && Number(Platform.Version) >= 34;
+
 /** Картинка внутри <Text> (у текста должен быть задан lineHeight) */
 const InlineEmoji = ({ emoji, fontSize }) => {
   const { fontScale } = useWindowDimensions();
-  const { box, image } = inlineEmojiBox(fontSize, fontScale, Platform.OS === 'ios');
+  const { box, image } = inlineEmojiBox(fontSize, fontScale, Platform.OS === 'ios', NONLINEAR_FONT_SCALE);
   return (
     <View style={box}>
       <Image source={twemojiSource(emoji)} style={image} contentFit="contain" cachePolicy="memory" />

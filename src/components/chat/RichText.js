@@ -3,7 +3,7 @@ import { Alert, Linking, Platform, StyleSheet, Text } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import Toast from 'react-native-toast-message';
-import { hasRichContent, linkHref, parseRichText, phoneHref } from '../../utils/richText';
+import { hasRichContent, linkHref, parseRichText, phoneHref, plainText } from '../../utils/richText';
 import { hasEmojiImages, withEmoji } from './Emoji';
 
 const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
@@ -58,13 +58,17 @@ export const RichText = ({ text, style, accentColor, codeBackground, interactive
   const { color, fontSize = 14 } = StyleSheet.flatten(style) || {};
   const emojiImages = useMemo(() => twemoji && hasEmojiImages(text), [twemoji, text]);
   const show = (value, size) => (emojiImages ? withEmoji(value, size) : value);
+  // Эмодзи картинками экранный диктор не прочтёт — текст целиком подписью (кроме текста со ссылками: их
+  // действия диктору нужны по отдельности)
+  const hasLinks = Boolean(pieces?.some((piece) => piece.entity && piece.entity.type !== 'mention'));
+  const accessibilityLabel = emojiImages && !hasLinks ? plainText(text) : undefined;
 
   if (!pieces) {
-    return <Text style={style}>{show(text, fontSize)}{children}</Text>;
+    return <Text style={style} accessibilityLabel={accessibilityLabel}>{show(text, fontSize)}{children}</Text>;
   }
 
   return (
-    <Text style={style}>
+    <Text style={style} accessibilityLabel={accessibilityLabel}>
       {pieces.map((piece, index) => {
         const { style: format, entity } = piece;
         const hidden = format.spoiler && !revealed;
