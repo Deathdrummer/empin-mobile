@@ -10,7 +10,7 @@ import { isMessageAction } from '../utils/notificationActions';
 import { navigationRef } from '../services/navigationRef';
 import { isProductionNotice, productionNoticeTarget, taskOpenAction } from '../services/productionPush';
 import { setOpenChatsOnStart } from '../services/startScreen';
-import { clearMessengerSettings, setMessengerSettings } from '../services/messengerSettings';
+import { clearMessengerSettings, setMessengerSettings, setMessengerSettingsLoader } from '../services/messengerSettings';
 import { RESYNC_EVENT } from '../services/pusherResync';
 import { createLoadQueue } from '../utils/loadQueue';
 import { readNotificationIds } from '../utils/chatSync';
@@ -85,6 +85,8 @@ export const useMessengerSync = (isLoggedIn) => {
         // Без связи — прежние настройки
       }
     });
+    // Профиль при открытии перечитывает настройки этой же очередью
+    const releaseLoader = setMessengerSettingsLoader(loadSettings);
 
     refresh();
     ping();
@@ -126,6 +128,7 @@ export const useMessengerSync = (isLoggedIn) => {
 
     return () => {
       active = false;
+      releaseLoader();
       clearTimeout(timer);
       clearInterval(presenceTimer);
       appState.remove();

@@ -10,6 +10,8 @@ import { useEffect, useState } from 'react';
  */
 let settings = null;
 const listeners = new Set();
+// Перечитать с сервера по очереди (useMessengerSync): ответ более раннего запроса не затрёт свежий
+let reload = null;
 
 const notify = () => listeners.forEach((listener) => {
   try {
@@ -34,6 +36,20 @@ export const subscribeMessengerSettings = (listener) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
+
+/** useMessengerSync отдаёт свою очередь загрузки; возвращает отказ от неё (выход из аккаунта) */
+export const setMessengerSettingsLoader = (loader) => {
+  reload = loader;
+  return () => {
+    if (reload === loader) reload = null;
+  };
+};
+
+/**
+ * Перечитать настройки с сервера (экран профиля при открытии) — той же очередью, что и по событиям: отдельный
+ * запрос мог бы ответить позже свежего и вернуть прежние значения. Не вошли — ничего
+ */
+export const reloadMessengerSettings = () => (reload ? reload() : Promise.resolve());
 
 /** Выход из аккаунта: настройки прежнего сотрудника не показываем */
 export const clearMessengerSettings = () => {

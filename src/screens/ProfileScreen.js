@@ -13,7 +13,7 @@ import { setTotalUnread } from '../services/messengerStore';
 import { getChatSounds, setChatSounds } from '../services/chatSounds';
 import { pickAvatarPhoto } from '../services/profileMedia';
 import { setOpenChatsOnStart } from '../services/startScreen';
-import { setMessengerSettings, useMessengerSettings } from '../services/messengerSettings';
+import { reloadMessengerSettings, setMessengerSettings, useMessengerSettings } from '../services/messengerSettings';
 import { avatarColor, palettes, setPalettePreference, setThemePreference, useTheme } from '../theme';
 import { getUserFacingError } from '../utils/userFacingError';
 import { Avatar } from '../components/chat/Avatar';
@@ -86,17 +86,9 @@ export default function ProfileScreen({ onLogout }) {
     if ('avatar' in settings) setAvatar(settings.avatar ?? null);
   }, [settings]);
 
+  // Открыли профиль — свежие настройки той же очередью, что и по событиям (поздний ответ не затрёт свежий)
   useFocusEffect(useCallback(() => {
-    // Ушли с экрана (в том числе выход из аккаунта) — ответ уже не нужен
-    let cancelled = false;
-    messengerAPI.getSettings()
-      .then((data) => {
-        if (cancelled) return;
-        setMessengerSettings(data);
-        setOpenChatsOnStart(Boolean(data?.open_chats_on_start));
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
+    reloadMessengerSettings();
   }, []));
 
   const nameParts = (user?.full_name || '').trim().split(/\s+/);
