@@ -41,14 +41,16 @@ import { useAfterModalClose } from '../../hooks/useAfterModalClose';
 import { plainText } from '../../utils/richText';
 import { appendSearchPage, firstSearchPage, searchCursor } from '../../utils/chatSearch';
 import { isReadByOthers, readersOf } from '../../utils/readReceipts';
-import { nextReactions } from '../../utils/reactions';
-import { createReactionRequests, keepPendingReactions, removesChip } from '../../utils/reactionChips';
+import {
+  createReactionRequests, keepPendingReactions, overlayIntents, pageWithMyReactions, removesChip,
+} from '../../utils/reactionChips';
 import { DUST_MAX_MS } from '../../utils/reactionDust';
 import { ReactionPeopleContext, useReactionPeople } from '../../components/chat/reactionPeople';
 import { canChangeMessage, finishesEdit, removeInParts } from '../../utils/chatEdit';
 import { createLoadQueue } from '../../utils/loadQueue';
 import {
-  applyPinnedFlags, isOwnRead, matchOwnMessage, mergeLatestArgs, newClientKey, reactionAction, withoutPinned,
+  applyPinnedFlags, createdInWindow, isOwnRead, keptAroundPage, matchOwnMessage, mergeLatestArgs, newClientKey,
+  reactionAction, withoutPinned,
 } from '../../utils/chatSync';
 import { RESYNC_EVENT } from '../../services/pusherResync';
 import { useTheme, withAlpha } from '../../theme';
@@ -81,7 +83,9 @@ import PinnedMessagesView from './PinnedMessagesView';
 import {
   failedInFeed, messageStatus, nextPinnedList, pinnedBarPress, pinnedMenuActions, setPinnedFlag, unpinInSequence,
 } from '../../utils/pinnedMessages';
-import { HIGHLIGHT_MS, SCROLL_RETRY_MS, highlightOf, jumpTarget, scrollRetry } from '../../utils/messageJump';
+import {
+  HIGHLIGHT_MS, SCROLL_RETRY_MS, createFeedGuard, highlightOf, jumpTarget, scrollRetry,
+} from '../../utils/messageJump';
 import { VoicePlayerBar } from '../../components/chat/VoicePlayerBar';
 import { cachedFileUri } from '../../components/ui/CachedImage';
 import { GlassView } from '../../components/ui/GlassView';
@@ -121,8 +125,9 @@ const isServerId = (id) => typeof id === 'number';
  */
 const BurstMessageContext = createContext(null);
 const ChatCell = ({ item, style, onLayout, onFocusCapture, children }) => {
-  const burstMessageId = useContext(BurstMessageContext);
-  const lifted = burstMessageId != null && item?.type === 'message' && item.message.id === burstMessageId;
+  // Всплеск и рассыпание могут идти одновременно у разных сообщений — поднимаются обе ячейки
+  const liftedIds = useContext(BurstMessageContext);
+  const lifted = liftedIds != null && item?.type === 'message' && liftedIds.includes(item.message.id);
   return (
     <View style={lifted ? [style, styles.cellAbove] : style} onLayout={onLayout} onFocusCapture={onFocusCapture}>
       {children}
@@ -262,6 +267,12 @@ export default function ChatScreen({ navigation, route }) {
   const lastMarkedRef = useRef(0);
   // Открыто окно истории вокруг найденного сообщения: свежие сообщения ниже ещё не загружены
   const detachedRef = useRef(false);
+  // Вокруг какого сообщения окно (перечитывается после обрыва связи и возврата из фона, как ключ якоря в вебе)
+  const anchorRef = useRef(null);
+  // Запоздавший ответ прежнего перехода или прежней ленты новую ленту не трогает
+  const feedGuardRef = useRef(null);
+  if (!feedGuardRef.current) feedGuardRef.current = createFeedGuard();
+  const feedGuard = feedGuardRef.current;
   const textRef = useRef('');
   // Текст поля как есть, в том числе при правке (в textRef при правке пусто): после ответа на правку — изменили ли его
   const composerTextRef = useRef('');
@@ -279,6 +290,9 @@ export default function ChatScreen({ navigation, route }) {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+  // Для загрузок ленты (очередь создаётся один раз): чьи реакции мои
+  const myStaffIdRef = useRef(null);
+  myStaffIdRef.current = me.staffId;
 
   useEffect(() => {
     textRef.current = editing ? '' : text;
@@ -321,14 +335,52 @@ export default function ChatScreen({ navigation, route }) {
     }
   }, []);
 
+  // Открыто окно истории: перечитать его вокруг якоря (как перечитывание ключа якоря в вебе). Подгруженное прокруткой
+  // вне страницы остаётся; лента не прыгает — ни перехода, ни подсветки
+  const refreshWindow = useCallback(async (targetChatId) => {
+    const anchor = anchorRef.current;
+    if (anchor == null) return undefined;
+    const epoch = feedGuard.epoch();
+    const stamp = reactionRequestsRef.current.stamp();
+    try {
+      const data = await messengerAPI.getMessagesPage(targetChatId, { limit: PAGE_SIZE, aroundId: anchor });
+      // Пока шёл запрос, был другой переход или «к последним»
+      if (!feedGuard.isCurrent(epoch) || !detachedRef.current) return undefined;
+      const page = (data.messages || []).filter((message) => !goneIdsRef.current.has(Number(message.id)));
+      applyPage(data);
+      const serverIds = messagesRef.current.filter((message) => isServerId(message.id)).map((message) => message.id);
+      // Края окна меняются, только если страница до них дошла (иначе их отдала бы прокрутка)
+      if (page.length && page[0].id <= Math.min(...serverIds)) setHasMore(Boolean(data.has_more));
+      if (page.length && page[page.length - 1].id >= Math.max(...serverIds)) {
+        setHasMoreNewer(Boolean(data.has_more_newer));
+        detachedRef.current = Boolean(data.has_more_newer);
+      }
+      setMessages((current) => mergeMessages(
+        keptAroundPage(current, page),
+        pageWithMyReactions(page, current, reactionRequestsRef.current, stamp, myStaffIdRef.current),
+      ));
+      return data;
+    } catch (error) {
+      console.warn('[Chat] Не удалось обновить сообщения:', error?.message ?? error);
+      return undefined;
+    } finally {
+      setInitialLoading(false);
+    }
+  }, [applyPage, feedGuard]);
+
   // Вызов во время загрузки (длинное сообщение пришло без текста, пересылка сюда) не теряется: её страница могла
-  // его не застать — после неё лента загружается ещё раз
-  const loadLatest = useMemo(() => createLoadQueue(async (targetChatId, { replace = false } = {}) => {
-    if (!targetChatId) return;
-    // Пока открыто окно найденного сообщения, свежая страница его не заменяет
-    if (!replace && detachedRef.current) return;
+  // его не застать — после неё лента загружается ещё раз. replace (открытие чата, «к последним») несёт поколение
+  // ленты на момент просьбы: если после неё открылось окно другого перехода, свежая страница его не заменяет
+  const loadLatest = useMemo(() => createLoadQueue(async (targetChatId, { replace = false, epoch: asked } = {}) => {
+    if (!targetChatId) return undefined;
+    // Пока открыто окно найденного сообщения, свежая страница его не заменяет — окно перечитывается
+    if (!replace && detachedRef.current) return refreshWindow(targetChatId);
+    const epoch = replace && asked !== undefined ? asked : feedGuard.epoch();
+    const stamp = reactionRequestsRef.current.stamp();
     try {
       const data = await messengerAPI.getMessagesPage(targetChatId, { limit: PAGE_SIZE });
+      // Пока шёл запрос, ленту заменило окно перехода (или другая страница) — ответ не применяется
+      if (!feedGuard.isCurrent(epoch) || (!replace && detachedRef.current)) return undefined;
       // Страница могла уйти до того, как сервер принял удаление, — удалённое не возвращаем
       const page = (data.messages || []).filter((message) => !goneIdsRef.current.has(Number(message.id)));
       // Телефон долго был без связи, и новых больше страницы: между известными и свежими сообщениями
@@ -340,19 +392,25 @@ export default function ChatScreen({ navigation, route }) {
       const reset = replace || (data.has_more && newestKnown > 0 && page.length > 0 && page[0].id > newestKnown);
       applyPage(data);
       if (reset) {
+        feedGuard.replaced();
+        anchorRef.current = null;
+        // Переход, ждавший прежнего окна, больше не ждём (иначе прочтение при прокрутке стояло бы)
+        pendingJumpRef.current = null;
         setHasMore(Boolean(data.has_more));
         setHasMoreNewer(false);
         detachedRef.current = false;
       }
       setMessages((current) => {
+        // Реакции, которые я менял после запроса страницы, страница не откатывает
+        const fresh = pageWithMyReactions(page, current, reactionRequestsRef.current, stamp, myStaffIdRef.current);
         if (reset) {
-          return mergeMessages(current.filter((message) => !isServerId(message.id)), page);
+          return mergeMessages(current.filter((message) => !isServerId(message.id)), fresh);
         }
         // Удалённые собеседником: серверные сообщения внутри диапазона страницы, которых в ней больше нет
         const pageIds = new Set(page.map((message) => message.id));
         const minPageId = page.length ? page[0].id : Infinity;
         const kept = current.filter((message) => !isServerId(message.id) || message.id < minPageId || pageIds.has(message.id));
-        return mergeMessages(kept, page);
+        return mergeMessages(kept, fresh);
       });
       return data;
     } catch (error) {
@@ -365,31 +423,42 @@ export default function ChatScreen({ navigation, route }) {
           position: 'top',
         });
       }
+      return undefined;
     } finally {
       setInitialLoading(false);
     }
-  }, mergeLatestArgs), [applyPage]);
+  }, mergeLatestArgs), [applyPage, feedGuard, refreshWindow]);
 
   /**
    * Окно истории вокруг сообщения: переход из поиска, к закреплённому или к цитате.
    * unreadJump — открытие чата на первом непрочитанном: вверху экрана разделитель, без подсветки
    */
   const loadAround = useCallback(async (targetChatId, messageId, { unreadJump = false } = {}) => {
+    // Новый переход: незавершённые окна прежних не применяются
+    const seq = feedGuard.jump();
+    const stamp = reactionRequestsRef.current.stamp();
     try {
       const data = await messengerAPI.getMessagesPage(targetChatId, { limit: PAGE_SIZE, aroundId: messageId });
+      if (!feedGuard.isLatestJump(seq)) return;
+      feedGuard.replaced();
+      anchorRef.current = messageId;
       applyPage(data);
       setHasMore(Boolean(data.has_more));
       setHasMoreNewer(Boolean(data.has_more_newer));
       detachedRef.current = Boolean(data.has_more_newer);
       // Сообщения уже нет (удалили) — окно вокруг его места без подсветки, переход не ждём
       pendingJumpRef.current = jumpTarget(data.messages, messageId, unreadJump);
-      setMessages((current) => mergeMessages(current.filter((message) => !isServerId(message.id)), data.messages || []));
+      setMessages((current) => mergeMessages(
+        current.filter((message) => !isServerId(message.id)),
+        pageWithMyReactions(data.messages || [], current, reactionRequestsRef.current, stamp, myStaffIdRef.current),
+      ));
     } catch (error) {
+      if (!feedGuard.isLatestJump(seq)) return;
       Toast.show({ type: 'error', text1: 'Не удалось открыть сообщение', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
     } finally {
       setInitialLoading(false);
     }
-  }, [applyPage]);
+  }, [applyPage, feedGuard]);
 
   const loadInfo = useCallback(async (targetChatId) => {
     if (!targetChatId) return;
@@ -421,7 +490,7 @@ export default function ChatScreen({ navigation, route }) {
         if (params.focusMessageId) {
           await loadAround(id, params.focusMessageId);
         } else {
-          const page = await loadLatest(id, { replace: true });
+          const page = await loadLatest(id, { replace: true, epoch: feedGuard.epoch() });
           if (cancelled) return;
           // Как в Telegram: много непрочитанных — чат открывается на первом из них (разделитель вверху экрана)
           const unread = openingUnreadRef.current;
@@ -470,8 +539,11 @@ export default function ChatScreen({ navigation, route }) {
     const oldest = messages.find((message) => isServerId(message.id));
     if (!oldest) return;
     setLoadingOlder(true);
+    const epoch = feedGuard.epoch();
     try {
       const data = await messengerAPI.getMessagesPage(chatId, { limit: PAGE_SIZE, beforeId: oldest.id });
+      // Пока грузилось, ленту заменили (переход, «к последним») — страница из прежнего места не вливается
+      if (!feedGuard.isCurrent(epoch)) return;
       setHasMore(Boolean(data.has_more));
       setMessages((current) => mergeMessages(current, data.messages || []));
     } catch (error) {
@@ -479,15 +551,17 @@ export default function ChatScreen({ navigation, route }) {
     } finally {
       setLoadingOlder(false);
     }
-  }, [chatId, hasMore, loadingOlder, messages]);
+  }, [chatId, hasMore, loadingOlder, messages, feedGuard]);
 
   const loadNewer = useCallback(async () => {
     if (!chatId || !hasMoreNewer || loadingNewer) return;
     const newest = [...messages].reverse().find((message) => isServerId(message.id));
     if (!newest) return;
     setLoadingNewer(true);
+    const epoch = feedGuard.epoch();
     try {
       const data = await messengerAPI.getMessagesPage(chatId, { limit: PAGE_SIZE, afterId: newest.id });
+      if (!feedGuard.isCurrent(epoch)) return;
       setHasMoreNewer(Boolean(data.has_more_newer));
       detachedRef.current = Boolean(data.has_more_newer);
       setMessages((current) => mergeMessages(current, data.messages || []));
@@ -496,7 +570,7 @@ export default function ChatScreen({ navigation, route }) {
     } finally {
       setLoadingNewer(false);
     }
-  }, [chatId, hasMoreNewer, loadingNewer, messages]);
+  }, [chatId, hasMoreNewer, loadingNewer, messages, feedGuard]);
 
   // --- Прочтение ---
 
@@ -596,12 +670,12 @@ export default function ChatScreen({ navigation, route }) {
     const ids = new Set(messageIds.map(Number));
     if (!ids.size) return;
     ids.forEach((id) => goneIdsRef.current.add(id));
-    // Играющее голосовое удалённого сообщения останавливается
-    stopVoiceOf([...ids]);
+    // Играющее голосовое удалённого сообщения этого чата останавливается
+    stopVoiceOf([...ids], chatId);
     setMessages((current) => current.filter((message) => !ids.has(Number(message.id))));
     setInfo((current) => withoutPinned(current, [...ids]));
     setSelectedIds((current) => (current.some((id) => ids.has(Number(id))) ? current.filter((id) => !ids.has(Number(id))) : current));
-  }, []);
+  }, [chatId]);
 
   useEffect(() => {
     if (!chatId) return undefined;
@@ -616,6 +690,8 @@ export default function ChatScreen({ navigation, route }) {
 
       if (name === 'message.created' || name === 'message.updated') {
         if (data.truncated || !data.message) {
+          // Новое без текста в окне старой истории: окно оно не меняет (автор неизвестен — на счётчик не идёт)
+          if (name === 'message.created' && detachedRef.current) return;
           loadLatest(chatId);
           return;
         }
@@ -628,20 +704,33 @@ export default function ChatScreen({ navigation, route }) {
           if (mentionsMe && (scrolledAwayRef.current || detachedRef.current)) {
             setMentionIds((current) => (current.includes(data.message.id) ? current : [...current, data.message.id]));
           }
-          // В окне старой истории новое сообщение не вставляем — иначе была бы дыра; показываем счётчик (своё не считаем)
+          // Своё отправленное: сервер его принял, даже если ответ на отправку не дойдёт
+          if (mine && data.message.client_key) deliveredKeysRef.current.add(data.message.client_key);
+          // В окне старой истории новое сообщение не вставляем — иначе была бы дыра; показываем счётчик (своё не
+          // считаем). Своё отправляемое отсюда заменяет копию, как в вебе
           if (detachedRef.current) {
-            if (!mine) setNewWhileAway((count) => count + 1);
+            const own = createdInWindow(messagesRef.current, data.message, mine);
+            if (own?.count) setNewWhileAway((count) => count + 1);
+            if (own?.replace) {
+              setMessages((current) => {
+                const match = matchOwnMessage(current, data.message, true);
+                return match?.replace ? mergeMessages(current.filter((message) => message.id !== match.replace), [data.message]) : current;
+              });
+            }
             return;
           }
           if (scrolledAwayRef.current && !mine) setNewWhileAway((count) => count + 1);
-          if (mine && data.message.client_key) deliveredKeysRef.current.add(data.message.client_key);
         }
         const incoming = name === 'message.created' ? { ...data.message, _appear: true } : data.message;
+        // Состояние реакций на сервере, пока летит мой запрос по этому сообщению (итог, если ответ не дойдёт)
+        if (name === 'message.updated' && Array.isArray(data.message.reactions)) {
+          reactionRequestsRef.current.note(data.message.id, data.message.reactions);
+        }
         setMessages((current) => {
           if (name === 'message.updated') {
-            // Пока летит свой запрос реакции, реакции в ленте не откатываются событием (остальные поля — из события)
+            // Пока летит свой запрос реакции, мои реакции событием не откатываются, чужие из него берутся
             return current.some((item) => item.id === data.message.id)
-              ? mergeMessages(current, [keepPendingReactions(incoming, current, reactionRequestsRef.current)])
+              ? mergeMessages(current, [keepPendingReactions(incoming, current, reactionRequestsRef.current, me.staffId)])
               : current;
           }
           // Событие о своём отправляемом могло прийти раньше ответа на отправку — без второго пузыря
@@ -697,12 +786,14 @@ export default function ChatScreen({ navigation, route }) {
   // --- Отправка ---
 
   const backToLatest = useCallback(async () => {
+    // Незавершённый переход к сообщению после «к последним» не применяется
+    feedGuard.jump();
     if (detachedRef.current && chatId) {
-      await loadLatest(chatId, { replace: true });
+      await loadLatest(chatId, { replace: true, epoch: feedGuard.epoch() });
     }
     setNewWhileAway(0);
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
-  }, [chatId, loadLatest]);
+  }, [chatId, loadLatest, feedGuard]);
 
   const sendPayload = useCallback(async (localId, initialPayload) => {
     let payload = initialPayload;
@@ -843,6 +934,20 @@ export default function ChatScreen({ navigation, route }) {
 
   // --- Действия с сообщением ---
 
+  // Реакции сообщения с сервера; пока я снова менял их, ответ не применяется
+  const recheckReactions = useCallback(async (messageId) => {
+    const requests = reactionRequestsRef.current;
+    const stamp = requests.stamp();
+    try {
+      const data = await messengerAPI.getMessagesPage(chatId, { limit: 2, aroundId: messageId });
+      const found = (data.messages || []).find((item) => item.id === messageId);
+      if (!found || requests.has(messageId) || requests.touchedSince(messageId, stamp)) return;
+      setMessages((current) => current.map((item) => (item.id === messageId ? { ...item, reactions: found.reactions || [] } : item)));
+    } catch {
+      // Без связи — останется до следующего события или опроса
+    }
+  }, [chatId]);
+
   const toggleReaction = useCallback(async (message, emoji, hasReacted) => {
     setMenu(null);
     // Реакции хранят employees.id — как staff_id
@@ -851,26 +956,31 @@ export default function ChatScreen({ navigation, route }) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setBurst({ messageId: message.id, emoji, key: Date.now() });
     }
-    const before = message.reactions || [];
-    const optimistic = nextReactions(before, me.staffId, emoji, hasReacted);
+    // Реакции — из ленты: снимок сообщения в меню мог устареть
+    const before = (messagesRef.current.find((item) => item.id === message.id) ?? message).reactions || [];
+    const action = reactionAction(hasReacted);
+    const optimistic = overlayIntents(before, [{ emoji, action }], me.staffId);
     // Снята последняя такая реакция — плашка рассыпается (только своё действие, как в вебе)
     if (hasReacted && removesChip(before, optimistic, emoji)) setDust({ messageId: message.id, emoji, key: Date.now() });
     setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: optimistic } : item)));
     const requests = reactionRequestsRef.current;
-    requests.start(message.id);
+    const request = requests.start(message.id, before, { emoji, action });
+    let done;
     try {
       // Намерение, а не переключатель: устаревший вид на этом телефоне не снимет поставленную на другом устройстве
-      const data = await messengerAPI.addReaction(message.id, emoji, chatId, reactionAction(hasReacted));
-      if (requests.finish(message.id) && data?.reactions) {
-        setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: data.reactions } : item)));
-      }
+      const data = await messengerAPI.addReaction(message.id, emoji, chatId, action);
+      done = requests.finish(message.id, { ok: true, reactions: data?.reactions, request });
     } catch (error) {
-      if (requests.finish(message.id)) {
-        setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: before } : item)));
-      }
+      done = requests.finish(message.id, { ok: false, request });
       Toast.show({ type: 'error', text1: 'Не удалось поставить реакцию', position: 'top' });
     }
-  }, [me.staffId, chatId]);
+    // Итог — когда долетел последний запрос по сообщению
+    if (done?.reactions) {
+      setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: done.reactions } : item)));
+    }
+    // За время запросов сервер показывал разное — перечитать сообщение (как вид закреплённых)
+    if (done?.recheck) recheckReactions(message.id);
+  }, [me.staffId, chatId, recheckReactions]);
 
   // Двойное касание по сообщению: первая реакция из быстрых, повторное — снять её
   const quickReact = useCallback((message) => {
@@ -1083,11 +1193,13 @@ export default function ChatScreen({ navigation, route }) {
   useEffect(() => {
     if (!selecting) return undefined;
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      // Поверх открыт другой чат (уведомление, полоска плеера) — «назад» его
+      if (!navigation.isFocused()) return false;
       clearSelection();
       return true;
     });
     return () => subscription.remove();
-  }, [selecting, clearSelection]);
+  }, [selecting, clearSelection, navigation]);
 
   const copySelected = useCallback(async () => {
     const value = messagesText(selectedMessages);
@@ -1194,12 +1306,14 @@ export default function ChatScreen({ navigation, route }) {
   const jumpToMessage = useCallback(async (messageId) => {
     const index = items.findIndex((item) => item.type === 'message' && item.message.id === messageId);
     if (index !== -1) {
+      // Незавершённое окно прежнего перехода не заменит ленту после этого
+      feedGuard.jump();
       scrollToRow({ index, viewPosition: 0.5, animated: true });
       setHighlight(highlightOf(messageId));
       return;
     }
     if (chatId) await loadAround(chatId, messageId);
-  }, [items, chatId, loadAround, scrollToRow]);
+  }, [items, chatId, loadAround, scrollToRow, feedGuard]);
 
   const jumpToNextMention = useCallback(() => {
     const [next, ...rest] = mentionIds;
@@ -1245,6 +1359,15 @@ export default function ChatScreen({ navigation, route }) {
     }
   }, [items, headerHeight, scrollToRow]);
 
+  // Пока открыт вид закреплённых, рассыпание — только в нём (лента под ним не видна)
+  const feedDust = pinnedListFor == null ? dust : null;
+  const burstMessageId = burst?.messageId ?? null;
+  const feedDustMessageId = feedDust?.messageId ?? null;
+  const liftedIds = useMemo(
+    () => (burstMessageId == null && feedDustMessageId == null ? null : [burstMessageId, feedDustMessageId]),
+    [burstMessageId, feedDustMessageId],
+  );
+
   const renderItem = useCallback(({ item }) => {
     if (item.type === 'date') {
       return (
@@ -1288,14 +1411,14 @@ export default function ChatScreen({ navigation, route }) {
         onVote={vote}
         onQuickReact={quickReact}
         burst={burst?.messageId === item.message.id ? burst : null}
-        dust={dust?.messageId === item.message.id ? dust : null}
+        dust={feedDust?.messageId === item.message.id ? feedDust : null}
         selecting={selecting}
         selected={selecting && selectedIds.includes(item.message.id)}
         onToggleSelect={toggleSelect}
         hidden={menuMessageId === item.message.id}
       />
     );
-  }, [theme, me.staffId, chatType, highlight, toggleReaction, quickReact, burst, dust, openMedia, openDocument, jumpToMessage, retry, vote, info, openMenu, selecting, selectedIds, toggleSelect, menuMessageId]);
+  }, [theme, me.staffId, chatType, highlight, toggleReaction, quickReact, burst, feedDust, openMedia, openDocument, jumpToMessage, retry, vote, info, openMenu, selecting, selectedIds, toggleSelect, menuMessageId]);
 
   // Копия сообщения в меню — тот же вид, что в ленте, без жестов
   const renderMenuPreview = () => (menu ? (
@@ -1504,7 +1627,7 @@ export default function ChatScreen({ navigation, route }) {
             {initialLoading ? (
               <ActivityIndicator style={[s.loader, { marginTop: headerHeight + 40 }]} size="large" color={theme.accent} />
             ) : (
-              <BurstMessageContext.Provider value={burst?.messageId ?? dust?.messageId ?? null}>
+              <BurstMessageContext.Provider value={liftedIds}>
               <ReactionPeopleContext.Provider value={reactionPeople}>
               <FlatList
                 ref={listRef}

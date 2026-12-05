@@ -4,7 +4,7 @@
  * закрепление — с message_id и pinned. Старый сервер этого не делает: всё здесь работает и без новых полей.
  */
 
-import { dropPinned } from './pinnedMessages.js';
+import { PINNED_LIMIT, dropPinned } from './pinnedMessages.js';
 
 const isLocal = (message) => typeof message?.id !== 'number';
 const textOf = (message) => String(message?.message ?? '').trim();
@@ -18,10 +18,13 @@ export const newClientKey = () => `${Date.now().toString(36)}-${Math.random().to
  * Вызовы loadLatest(chatId, { replace }), накопленные за одну загрузку ленты, — в одну следующую: «заменить
  * ленту» (открытие чата, возврат к свежим) не теряется за плановым обновлением.
  */
-export const mergeLatestArgs = ([queuedChatId, queued], [chatId, latest]) => [
-  chatId ?? queuedChatId,
-  { replace: Boolean(queued?.replace || latest?.replace) },
-];
+export const mergeLatestArgs = ([queuedChatId, queued], [chatId, latest]) => {
+  const args = { replace: Boolean(queued?.replace || latest?.replace) };
+  // Поколение ленты на момент последней просьбы «заменить»: переход после неё её отменяет (createFeedGuard)
+  const epoch = latest?.replace ? latest.epoch : queued?.replace ? queued.epoch : undefined;
+  if (epoch !== undefined) args.epoch = epoch;
+  return [chatId ?? queuedChatId, args];
+};
 
 /** Намерение для сервера по тому, что видно на экране: поставить или снять (а не переключить) */
 export const reactionAction = (hasReacted) => (hasReacted ? 'remove' : 'add');
@@ -50,16 +53,48 @@ export const matchOwnMessage = (messages, incoming, mine) => {
 };
 
 /**
+ * Новое сообщение (message.created), пока открыто окно старой истории: в окно оно не вставляется (была бы дыра),
+ * чужое идёт на счётчик кнопки «вниз». Своё отправляемое с этого экрана (тот же client_key) заменяет копию — как
+ * confirmOwn в вебе, иначе при потерянном ответе на отправку копия стала бы «не отправлено» рядом с доставленным.
+ * - { count: true } — чужое: +1 к счётчику;
+ * - { replace: localId } — своё отправляемое отсюда;
+ * - null — своё с другого устройства: не вставлять и не считать.
+ */
+export const createdInWindow = (messages, incoming, mine) => {
+  if (!mine) return { count: true };
+  const own = matchOwnMessage(messages, incoming, true);
+  return own?.replace ? own : null;
+};
+
+/**
+ * Окно истории перечитано вокруг якоря (обрыв связи, возврат из фона, урезанная правка) — как перечитывание ключа
+ * якоря в вебе. Что из ленты оставить, прежде чем слить страницу поверх: серверные сообщения внутри диапазона
+ * страницы, которых в ней нет, удалены; вне диапазона (догружено прокруткой) и отправляемые — остаются.
+ * page — по возрастанию id, как отдаёт сервер
+ */
+export const keptAroundPage = (messages, page) => {
+  if (!page?.length) return messages;
+  const ids = new Set(page.map((message) => message.id));
+  const min = page[0].id;
+  const max = page[page.length - 1].id;
+  return messages.filter((message) => isLocal(message) || message.id < min || message.id > max || ids.has(message.id));
+};
+
+/**
  * Флаг «закреплено» у сообщений ленты по событию chat.pinned. Новый сервер называет само сообщение (message_id,
  * pinned) — меняется только оно: в списке события лишь последние 10 закреплённых, и сверка по нему сняла бы флаг
- * со старых. Старый сервер — прежняя сверка по списку. Без изменений — тот же массив.
+ * со старых. Старый сервер — сверка по списку; при полном списке флаг остаётся и у не попавших в него (как в
+ * вебе). Без изменений — тот же массив.
  */
 export const applyPinnedFlags = (messages, data) => {
   const shouldPin = data?.message_id != null && typeof data.pinned === 'boolean'
     ? (message) => (Number(message.id) === Number(data.message_id) ? data.pinned : Boolean(message.pinned))
     : (() => {
-      const pinnedIds = new Set((data?.pinned_messages || []).map((item) => Number(item.id)));
-      return (message) => pinnedIds.has(Number(message.id));
+      const list = data?.pinned_messages || [];
+      const pinnedIds = new Set(list.map((item) => Number(item.id)));
+      // Полный список — только последние PINNED_LIMIT: более старым закреплённым флаг не снимается (как в вебе)
+      const full = list.length >= PINNED_LIMIT;
+      return (message) => pinnedIds.has(Number(message.id)) || (full && Boolean(message.pinned));
     })();
   if (!messages.some((message) => Boolean(message.pinned) !== shouldPin(message))) return messages;
   return messages.map((message) => (Boolean(message.pinned) !== shouldPin(message)

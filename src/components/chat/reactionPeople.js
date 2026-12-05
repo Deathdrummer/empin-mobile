@@ -1,6 +1,7 @@
 import { createContext, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { personFromUser, reactionPeople, samePeople } from '../../utils/reactionChips';
+import { useMessengerSettings } from '../../services/messengerSettings';
+import { meWithSettingsAvatar, personFromUser, reactionPeople, samePeople } from '../../utils/reactionChips';
 
 /**
  * Кто есть кто для аватаров на плашках реакций: id → человек. Контекстом, а не пропом, как в вебе
@@ -8,9 +9,15 @@ import { personFromUser, reactionPeople, samePeople } from '../../utils/reaction
  */
 export const ReactionPeopleContext = createContext(new Map());
 
-/** Участники (chat/info), собеседник личного чата, авторы загруженных сообщений и свой профиль */
+/**
+ * Участники (chat/info), собеседник личного чата, авторы загруженных сообщений и свой профиль. Своё фото — из
+ * настроек мессенджера (общие для веба и телефонов: вход, возврат из фона, смена фото на другом устройстве),
+ * пока их нет — из сохранённого user
+ */
 export const useReactionPeople = ({ members, participant, messages }) => {
   const [me, setMe] = useState(null);
+  const settings = useMessengerSettings();
+  const avatar = settings && 'avatar' in settings ? settings.avatar ?? null : undefined;
   const peopleRef = useRef(null);
 
   useEffect(() => {
@@ -20,8 +27,9 @@ export const useReactionPeople = ({ members, participant, messages }) => {
   }, []);
 
   return useMemo(() => {
-    const people = reactionPeople({ me, messages, participant, members });
+    const mine = meWithSettingsAvatar(me, avatar === undefined ? null : { avatar });
+    const people = reactionPeople({ me: mine, messages, participant, members });
     if (!samePeople(peopleRef.current, people)) peopleRef.current = people;
     return peopleRef.current;
-  }, [me, messages, participant, members]);
+  }, [me, avatar, messages, participant, members]);
 };

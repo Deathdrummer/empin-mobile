@@ -61,6 +61,14 @@ export const personFromUser = (user) => {
 };
 
 /**
+ * Своё фото — из настроек мессенджера (общие для веба и всех телефонов), если они уже пришли: в сохранённом user
+ * фото есть только после смены на этом телефоне (ответ входа его не отдаёт)
+ */
+export const meWithSettingsAvatar = (me, settings) => (me && settings && 'avatar' in settings
+  ? { ...me, avatar: settings.avatar ?? null }
+  : me);
+
+/**
  * Кто есть кто для аватаров: id → человек. Как в вебе — авторы загруженных сообщений, собеседник личного
  * чата, участники (кто позже — тот главнее); ниже всех свой профиль: в личном чате и «Избранном» chat/info
  * себя не отдаёт. Поля дополняют друг друга: у собеседника из параметров экрана нет фото — остаётся из сообщений.
@@ -90,29 +98,115 @@ export const samePeople = (a, b) => {
   return true;
 };
 
+const reactionKey = (reaction) => `${Number(reaction.user_id)}:${reaction.emoji}`;
+
+/** Те же реакции в том же порядке */
+export const sameReactions = (a, b) => {
+  const left = a || [];
+  const right = b || [];
+  return left.length === right.length && left.every((reaction, index) => reactionKey(reaction) === reactionKey(right[index]));
+};
+
+/**
+ * Мои намерения поверх реакций с сервера: поставить — добавить мою пару, если её нет; снять — убрать. Чужие
+ * реакции остаются как пришли
+ */
+export const overlayIntents = (reactions, intents, myId) => intents.reduce((list, { emoji, action }) => {
+  const has = list.some((reaction) => Number(reaction.user_id) === Number(myId) && reaction.emoji === emoji);
+  if (action === 'remove') return has ? list.filter((reaction) => !(Number(reaction.user_id) === Number(myId) && reaction.emoji === emoji)) : list;
+  return has ? list : [...list, { user_id: myId, emoji }];
+}, reactions || []);
+
 /**
  * Свои запросы реакций по сообщениям. Своё событие message.updated приходит и на это устройство и может
- * опоздать к следующему нажатию, а ответы двух быстрых нажатий — прийти по очереди. Пока по сообщению
- * летит мой запрос, реакции в ленте — мои; ответ (или откат) применяет только последний из летящих.
+ * опоздать к следующему нажатию, а ответы двух быстрых нажатий — прийти по очереди. Запросы по сообщению,
+ * летящие одновременно, — «пачка»: base — реакции до первого из них, known — последнее известное состояние
+ * сервера (ответ или событие), intents — мои намерения. Пока пачка летит, на экране — реакции событий с моими
+ * намерениями поверх. Когда долетел последний запрос пачки, finish отдаёт итог:
+ * - последний успешен — его ответ; recheck — за время пачки сервер показывал другое (не ясно, что свежее);
+ * - последний с ошибкой — последнее известное состояние сервера с recheck, а если его нет — base (все упали).
+ * start возвращает запрос — его передают в finish (намерение упавшего запроса больше не накладывается).
+ * stamp/touchedSince — для страниц ленты: страница, запрошенная до нажатия, мою реакцию не откатывает.
  */
 export const createReactionRequests = () => {
-  const pending = new Map();
+  const batches = new Map();
+  const touched = new Map();
+  let seq = 0;
   return {
-    start: (id) => pending.set(id, (pending.get(id) || 0) + 1),
-    // true — запрос был последним по сообщению
-    finish: (id) => {
-      const left = (pending.get(id) || 1) - 1;
-      if (left > 0) pending.set(id, left);
-      else pending.delete(id);
-      return left === 0;
+    start: (id, base = [], intent = null) => {
+      let batch = batches.get(id);
+      if (!batch) {
+        batch = { count: 0, base, known: null, seen: [], intents: [] };
+        batches.set(id, batch);
+      }
+      batch.count += 1;
+      const request = { intent };
+      if (intent) batch.intents.push(request);
+      seq += 1;
+      touched.set(id, seq);
+      return request;
     },
-    has: (id) => pending.has(id),
+    /** Событие о сообщении, пока по нему летит пачка: состояние сервера */
+    note: (id, reactions) => {
+      const batch = batches.get(id);
+      if (!batch) return;
+      batch.known = reactions || [];
+      batch.seen.push(batch.known);
+    },
+    finish: (id, { ok = false, reactions = null, request = null } = {}) => {
+      const batch = batches.get(id);
+      if (!batch) return null;
+      batch.count -= 1;
+      if (!ok && request) batch.intents = batch.intents.filter((item) => item !== request);
+      if (batch.count > 0) {
+        if (ok && reactions) {
+          batch.known = reactions;
+          batch.seen.push(reactions);
+        }
+        return null;
+      }
+      batches.delete(id);
+      if (ok) {
+        // Ответ без реакций (старый сервер) — на экране остаётся как есть
+        if (!reactions) return null;
+        return { reactions, recheck: batch.seen.some((known) => !sameReactions(known, reactions)) };
+      }
+      return batch.known ? { reactions: batch.known, recheck: true } : { reactions: batch.base, recheck: false };
+    },
+    has: (id) => batches.has(id),
+    /** Реакции с сервера, пока летит пачка: мои намерения поверх (чужие реакции не теряются) */
+    overlay: (id, reactions, myId) => {
+      const batch = batches.get(id);
+      return batch ? overlayIntents(reactions, batch.intents.map((item) => item.intent), myId) : reactions;
+    },
+    /** Номер последнего нажатия — на начало загрузки страницы */
+    stamp: () => seq,
+    /** Реакции сообщения меняли после начала загрузки */
+    touchedSince: (id, stamp) => (touched.get(id) ?? 0) > stamp,
   };
 };
 
-/** Событие о сообщении, по которому летит мой запрос реакции: всё из события, кроме реакций — они мои */
-export const keepPendingReactions = (incoming, current, requests) => {
+/**
+ * Событие о сообщении, по которому летит мой запрос реакции: всё из события, а реакции — из события с моими
+ * намерениями поверх (чужая реакция, поставленная в это время, не пропадает)
+ */
+export const keepPendingReactions = (incoming, current, requests, myId) => {
   if (!requests.has(incoming.id)) return incoming;
-  const local = current.find((message) => message.id === incoming.id);
-  return local ? { ...incoming, reactions: local.reactions } : incoming;
+  if (myId == null || !Array.isArray(incoming.reactions)) {
+    const local = current.find((message) => message.id === incoming.id);
+    return local ? { ...incoming, reactions: local.reactions } : incoming;
+  }
+  return { ...incoming, reactions: requests.overlay(incoming.id, incoming.reactions || [], myId) };
 };
+
+/**
+ * Страница ленты (опрос, перечитывание после обрыва) поверх ленты: у сообщений, чьи реакции я менял после
+ * начала её загрузки, реакции страницы устарели — остаются текущие; пока по сообщению летит запрос — с моими
+ * намерениями поверх
+ */
+export const pageWithMyReactions = (page, current, requests, stamp, myId) => page.map((message) => {
+  if (requests.has(message.id)) return keepPendingReactions(message, current, requests, myId);
+  if (!requests.touchedSince(message.id, stamp)) return message;
+  const local = current.find((item) => item.id === message.id);
+  return local ? { ...message, reactions: local.reactions } : message;
+});

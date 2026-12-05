@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, FlatList, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useNavigation } from '@react-navigation/native';
 import Animated, { Easing, SlideInRight, SlideOutRight } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -203,14 +204,16 @@ export default function PinnedMessagesView({
     requestAnimationFrame(() => scrollToRow({ index, viewPosition: 0.5, animated: false }));
   }, [arrived, ready, rows, activeId, scrollToRow]);
 
-  // «Назад» на Android закрывает вид, а не чат
+  // «Назад» на Android закрывает вид, а не чат — только пока чат на экране (поверх мог открыться другой)
+  const navigation = useNavigation();
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!navigation.isFocused()) return false;
       onClose();
       return true;
     });
     return () => subscription.remove();
-  }, [onClose]);
+  }, [onClose, navigation]);
 
   // --- «Открепить все» ---
 

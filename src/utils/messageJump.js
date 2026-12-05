@@ -51,3 +51,28 @@ export const scrollRetry = (request, failedIndex) => {
   }
   return { retry: true, request: { ...request, attempts: request.attempts + 1 } };
 };
+
+/**
+ * Какие ответы загрузок ленты ещё применять — как ключ ленты по якорю в вебе (useChatFeed(chatId, anchor)), где
+ * запоздавший ответ прежнего якоря новую ленту не трогает.
+ * - jump() — новое намерение перейти (к сообщению, к последним): незавершённое окно прежнего перехода не применяется;
+ * - epoch()/replaced() — поколение ленты: растёт, когда лента заменена (применено окно, свежая страница вместо
+ *   окна). Подгрузка, начатая до замены (старее, новее, обновление), не вливается в новую ленту. Неудавшийся
+ *   переход ленту не меняет и чужих загрузок не отменяет
+ */
+export const createFeedGuard = () => {
+  let jumpSeq = 0;
+  let epoch = 0;
+  return {
+    jump: () => {
+      jumpSeq += 1;
+      return jumpSeq;
+    },
+    isLatestJump: (seq) => seq === jumpSeq,
+    epoch: () => epoch,
+    replaced: () => {
+      epoch += 1;
+    },
+    isCurrent: (value) => value === epoch,
+  };
+};
