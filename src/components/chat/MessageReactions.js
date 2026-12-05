@@ -11,6 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { chipAvatars, chipsWithLeaving, groupReactions, nextLeaving } from '../../utils/reactionChips';
 import { Avatar } from './Avatar';
+import { Emoji } from './Emoji';
 import { ReactionDust } from './ReactionDust';
 import { ReactionPeopleContext } from './reactionPeople';
 
@@ -39,7 +40,7 @@ const ChipFace = ({ group, people, theme }) => {
         { backgroundColor: group.mine ? theme.reactionMine : theme.reactionBackground, borderColor: theme.reactionBorder },
       ]}
     >
-      <Text style={styles.reactionEmoji}>{group.emoji}</Text>
+      <Emoji emoji={group.emoji} size={16} textStyle={styles.reactionEmoji} />
       {avatars ? (
         <View style={styles.avatars}>
           {avatars.map((id, index) => (

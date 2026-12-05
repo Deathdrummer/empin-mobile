@@ -9,10 +9,14 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { Emoji } from './Emoji';
 
 // Копии эмодзи разлетаются веером вверх, как у реакций в Telegram
 const PARTICLE_ANGLES = [-160, -125, -90, -55, -20];
 const PARTICLE_DISTANCE = 44;
+// Эмодзи картинкой Twemoji размером со шрифт прежнего символа (как в вебе)
+const MAIN_SIZE = 26;
+const PARTICLE_SIZE = 22;
 
 const Particle = ({ emoji, angle, progress }) => {
   const style = useAnimatedStyle(() => {
@@ -28,7 +32,11 @@ const Particle = ({ emoji, angle, progress }) => {
     };
   });
 
-  return <Animated.Text style={[styles.particle, style]}>{emoji}</Animated.Text>;
+  return (
+    <Animated.View style={[styles.particle, style]}>
+      <Emoji emoji={emoji} size={PARTICLE_SIZE} textStyle={styles.particleText} />
+    </Animated.View>
+  );
 };
 
 /**
@@ -57,7 +65,9 @@ export const ReactionBurst = ({ emoji, alignRight }) => {
   return (
     <View pointerEvents="none" style={[styles.anchor, alignRight ? styles.anchorRight : styles.anchorLeft]}>
       {PARTICLE_ANGLES.map((angle) => <Particle key={angle} emoji={emoji} angle={angle} progress={spread} />)}
-      <Animated.Text style={[styles.main, mainStyle]}>{emoji}</Animated.Text>
+      <Animated.View style={mainStyle}>
+        <Emoji emoji={emoji} size={MAIN_SIZE} textStyle={styles.mainText} />
+      </Animated.View>
     </View>
   );
 };
@@ -66,6 +76,8 @@ const styles = StyleSheet.create({
   anchor: { position: 'absolute', bottom: 4, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   anchorRight: { right: 18 },
   anchorLeft: { left: 18 },
-  main: { fontSize: 26 },
-  particle: { position: 'absolute', fontSize: 22 },
+  // Картинки нет — символ шрифтом прежнего размера
+  mainText: { fontSize: MAIN_SIZE },
+  particle: { position: 'absolute' },
+  particleText: { fontSize: PARTICLE_SIZE },
 });

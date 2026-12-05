@@ -6,8 +6,10 @@ import { Ionicons } from '@expo/vector-icons';
 import Animated, { Easing, FadeIn, FadeOut, withTiming } from 'react-native-reanimated';
 import { PinIcon } from './PinIcon';
 import { ACTION_HEIGHT, REACTIONS_HEIGHT, layoutMessageMenu } from './messageMenuLayout';
+import { Emoji } from './Emoji';
+import { QUICK_REACTIONS } from '../../utils/quickReactions';
 
-export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '✅'];
+export { QUICK_REACTIONS };
 
 // Появление как в Telegram: из точки у сообщения до итогового размера, с плавным замедлением — без пружины,
 // перелёта больше итогового размера и «пульсации». Точку роста задаёт transformOrigin у каждого блока.
@@ -101,7 +103,7 @@ export const MessageContextMenu = ({
               ]}
               accessibilityLabel={`Реакция ${emoji}`}
             >
-              <Text style={styles.reactionEmoji}>{emoji}</Text>
+              <Emoji emoji={emoji} size={27} textStyle={styles.reactionEmoji} />
             </Pressable>
           ))}
         </ScrollView>

@@ -4,8 +4,10 @@ import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import Toast from 'react-native-toast-message';
 import { hasRichContent, linkHref, parseRichText, phoneHref } from '../../utils/richText';
+import { hasEmojiImages, withEmoji } from './Emoji';
 
 const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace';
+const CODE_SIZE = 15;
 
 const copy = async (value) => {
   await Clipboard.setStringAsync(value);
@@ -48,14 +50,17 @@ const longPressEntity = (entity) => {
  * **жирный**, __курсив__, ~~зачёркнутый~~, `моноширинный`, ||скрытый|| (касание показывает).
  * interactive=false — копия в меню и режим выбора: ничего не нажимается.
  * children — дописывается в конец (невидимый хвост под время в пузырьке).
+ * twemoji — эмодзи картинками Twemoji, как в «Чатах» веба (переписка задания — системным шрифтом, как в вебе).
  */
-export const RichText = ({ text, style, accentColor, codeBackground, interactive = true, children }) => {
+export const RichText = ({ text, style, accentColor, codeBackground, interactive = true, twemoji = false, children }) => {
   const pieces = useMemo(() => (hasRichContent(text) ? parseRichText(text) : null), [text]);
   const [revealed, setRevealed] = useState(false);
-  const color = StyleSheet.flatten(style)?.color;
+  const { color, fontSize = 14 } = StyleSheet.flatten(style) || {};
+  const emojiImages = useMemo(() => twemoji && hasEmojiImages(text), [twemoji, text]);
+  const show = (value, size) => (emojiImages ? withEmoji(value, size) : value);
 
   if (!pieces) {
-    return <Text style={style}>{text}{children}</Text>;
+    return <Text style={style}>{show(text, fontSize)}{children}</Text>;
   }
 
   return (
@@ -82,7 +87,8 @@ export const RichText = ({ text, style, accentColor, codeBackground, interactive
             onLongPress={pressable ? () => longPressEntity(entity) : undefined}
             suppressHighlighting={!pressable}
           >
-            {piece.text}
+            {/* Картинку прозрачным цветом не скрыть — в скрытом тексте эмодзи остаются символами */}
+            {hidden ? piece.text : show(piece.text, format.code ? CODE_SIZE : fontSize)}
           </Text>
         );
       })}
@@ -95,6 +101,6 @@ const styles = StyleSheet.create({
   bold: { fontWeight: '700' },
   italic: { fontStyle: 'italic' },
   strike: { textDecorationLine: 'line-through' },
-  code: { fontFamily: MONO, fontSize: 15 },
+  code: { fontFamily: MONO, fontSize: CODE_SIZE },
   mention: { fontWeight: '600' },
 });

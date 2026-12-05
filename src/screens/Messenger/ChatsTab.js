@@ -30,6 +30,7 @@ import { ChatAvatar } from '../../components/chat/ChatAvatar';
 import { TypingDots } from '../../components/chat/TypingDots';
 import { PinIcon } from '../../components/chat/PinIcon';
 import { VoicePlayerBar } from '../../components/chat/VoicePlayerBar';
+import { withEmoji } from '../../components/chat/Emoji';
 import { formatListTime, fullName, plural } from '../../utils/chatFormat';
 import NewChatModal from './NewChatModal';
 import { plainText } from '../../utils/richText';
@@ -428,7 +429,8 @@ export default function ChatsTab({ archive: archiveMode = false }) {
           {author ? <Text style={{ color: theme.text }}>{`${author}: `}</Text> : null}
           {typeIcon ? <Ionicons name={typeIcon} size={14} color={theme.textSecondary} /> : null}
           {typeIcon ? ' ' : ''}
-          {last.text}
+          {/* Эмодзи картинками Twemoji, как в вебе (черновик и поиск — системным шрифтом); 15 — размер previewText */}
+          {withEmoji(last.text, 15)}
         </Text>
       </View>
     );

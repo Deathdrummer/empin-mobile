@@ -384,6 +384,7 @@ const MessageBubbleComponent = ({
           accentColor={colors.accent}
           codeBackground={theme.quoteBackground}
           interactive={!still}
+          twemoji
         >
           {/* Невидимый хвост резервирует место под время и галочки на последней строке (с превью ссылки время — под ним) */}
           {linkPreview ? null : <Text style={styles.metaSpacer}>{`  ${metaText}${metaPadding(message.pinned, isMine)}`}</Text>}
