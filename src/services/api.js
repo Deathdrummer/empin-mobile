@@ -407,6 +407,34 @@ export const messengerAPI = {
     return response.data;
   },
 
+  // Свои папки чатов (личные): { folders: [{ id, name, icon, chat_ids }] }
+  getFolders: async () => {
+    const response = await api.get('/messenger/folders');
+    return response.data;
+  },
+
+  createFolder: async ({ name, icon, chatIds }) => {
+    const response = await api.post('/messenger/folders/create', { name, icon, chat_ids: chatIds });
+    return response.data;
+  },
+
+  // chatIds заменяет состав папки целиком
+  updateFolder: async (id, { name, icon, chatIds }) => {
+    const response = await api.post('/messenger/folders/update', { id, name, icon, chat_ids: chatIds });
+    return response.data;
+  },
+
+  deleteFolder: async (id) => {
+    const response = await api.post('/messenger/folders/delete', { id });
+    return response.data;
+  },
+
+  // Первая в ids — верхняя
+  orderFolders: async (ids) => {
+    const response = await api.post('/messenger/folders/order', { ids });
+    return response.data;
+  },
+
   pinMessage: async (chatId, messageId, pinned) => {
     const response = await api.post('/messenger/message/pin', { chat_id: chatId, message_id: messageId, pinned });
     return response.data;

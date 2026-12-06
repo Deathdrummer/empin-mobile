@@ -20,6 +20,8 @@ const SETTLE_MS = 150;
 const SHIFT_MS = 200;
 // Отпускание после перетаскивания — не нажатие на чат
 const PRESS_BLOCK_MS = 400;
+// Сдвиг пальца меньше — «подержали», а не тащат
+const HOLD_SLOP = 8;
 
 /**
  * Сохранение порядка (createPinOrderSync): ошибка — вернуть подтверждённый порядок и сообщить, как при ошибке
@@ -51,7 +53,8 @@ export function usePinOrderSync({ setChats, reload }) {
 }
 
 /** Жест и общие для строк значения: chats — список на экране, enabled — можно ли сейчас переставлять */
-export function usePinnedDrag({ chats, enabled, sync, setChats, onDragStart }) {
+/** onHold(chatId) — долгое нажатие без перетаскивания: меню чата (как у незакреплённых) */
+export function usePinnedDrag({ chats, enabled, sync, setChats, onDragStart, onHold }) {
   const [draggingId, setDraggingId] = useState(null);
   // Закреплённые сверху (id) и высоты их строк — как на экране
   const order = useSharedValue([]);
@@ -60,6 +63,8 @@ export function usePinnedDrag({ chats, enabled, sync, setChats, onDragStart }) {
   const active = useSharedValue(null);
   const from = useSharedValue(-1);
   const dy = useSharedValue(0);
+  // Строку сдвинули пальцем (не просто подержали)
+  const moved = useSharedValue(false);
   const ids = useRef([]);
   const sizes = useRef({});
   const startOrder = useRef([]);
@@ -67,7 +72,7 @@ export function usePinnedDrag({ chats, enabled, sync, setChats, onDragStart }) {
   const dragging = useRef(false);
   const pressBlockedUntil = useRef(0);
   const latest = useRef(null);
-  latest.current = { setChats, onDragStart };
+  latest.current = { setChats, onDragStart, onHold };
 
   const count = pinnedCount(chats);
   const idsKey = chats.slice(0, count).map((chat) => chat.chat_id).join(',');
@@ -108,9 +113,10 @@ export function usePinnedDrag({ chats, enabled, sync, setChats, onDragStart }) {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
   }, [sync]);
 
-  const onEnd = useCallback((fromIndex, toIndex) => {
+  const onEnd = useCallback((fromIndex, toIndex, heldId = null) => {
     if (!dragging.current) return;
     dragging.current = false;
+    if (heldId != null) latest.current.onHold?.(heldId);
     pressBlockedUntil.current = Date.now() + PRESS_BLOCK_MS;
     const next = movedIds(startOrder.current, fromIndex, toIndex);
     setDraggingId(null);
@@ -131,8 +137,8 @@ export function usePinnedDrag({ chats, enabled, sync, setChats, onDragStart }) {
   }, [enabled, onEnd]);
 
   const drag = useMemo(
-    () => ({ order, heights, active, from, dy, onStart, onEnd, onRowLayout }),
-    [order, heights, active, from, dy, onStart, onEnd, onRowLayout],
+    () => ({ order, heights, active, from, dy, moved, onStart, onEnd, onRowLayout }),
+    [order, heights, active, from, dy, moved, onStart, onEnd, onRowLayout],
   );
 
   return {
@@ -148,7 +154,7 @@ export function usePinnedDrag({ chats, enabled, sync, setChats, onDragStart }) {
 export function PinDragRow({ chatId, pinDrag, lifted, children }) {
   const theme = useTheme();
   const { drag, enabled } = pinDrag;
-  const { order, heights, active, from, dy, onStart, onEnd, onRowLayout } = drag;
+  const { order, heights, active, from, dy, moved, onStart, onEnd, onRowLayout } = drag;
 
   const gesture = useMemo(() => Gesture.Pan()
     .activateAfterLongPress(LONG_PRESS_MS)
@@ -160,6 +166,7 @@ export function PinDragRow({ chatId, pinDrag, lifted, children }) {
       active.value = chatId;
       from.value = index;
       dy.value = 0;
+      moved.value = false;
       scheduleOnRN(onStart, chatId);
     })
     .onUpdate((event) => {
@@ -171,6 +178,7 @@ export function PinDragRow({ chatId, pinDrag, lifted, children }) {
       const min = dropOffset(start, 0, list);
       const max = dropOffset(start, list.length - 1, list);
       dy.value = Math.min(max, Math.max(min, event.translationY));
+      if (Math.abs(event.translationY) > HOLD_SLOP) moved.value = true;
     })
     .onEnd((_event, success) => {
       'worklet';
@@ -178,10 +186,12 @@ export function PinDragRow({ chatId, pinDrag, lifted, children }) {
       const start = from.value;
       // Отмена (звонок, переход по уведомлению) — строка возвращается на место, порядок не меняется
       const to = success ? dropIndex(start, dy.value, heights.value) : start;
+      // Подержали и отпустили, не сдвигая, — меню чата
+      const held = success && !moved.value ? chatId : null;
       dy.value = withTiming(dropOffset(start, to, heights.value), { duration: SETTLE_MS }, () => {
-        scheduleOnRN(onEnd, start, to);
+        scheduleOnRN(onEnd, start, to, held);
       });
-    }), [enabled, chatId, order, heights, active, from, dy, onStart, onEnd]);
+    }), [enabled, chatId, order, heights, active, from, dy, moved, onStart, onEnd]);
 
   const animatedStyle = useAnimatedStyle(() => {
     const start = from.value;

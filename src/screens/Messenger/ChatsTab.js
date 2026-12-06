@@ -38,20 +38,16 @@ import { createLoadQueue } from '../../utils/loadQueue';
 import { SAVED_STUB_ID, canReorderPinned, setPinned, withSavedStub } from '../../utils/pinnedOrder';
 import { swipeActions } from '../../utils/chatRowActions';
 import { PinDragCell, PinDragProvider, PinDragRow, usePinOrderSync, usePinnedDrag } from './PinnedChatsDrag';
+import { reloadChatFolders, useChatFolders } from '../../services/chatFolders';
+import { builtinFolderChats, currentFolderKey, customFolderChats, folderTabs } from '../../utils/chatFolders';
+import ChatMenuSheet from './ChatMenuSheet';
+import FolderEditSheet from './FolderEditSheet';
+import FoldersSheet from './FoldersSheet';
 
 // Запасное обновление, если Pusher недоступен: события реального времени обновляют список сразу
 const FALLBACK_REFRESH_MS = 30000;
 const TYPING_VISIBLE_MS = 5000;
 const SEARCH_DELAY_MS = 350;
-
-const FOLDERS = [
-  { key: 'all', label: 'Все' },
-  { key: 'object', label: 'Объекты' },
-  { key: 'no-objects', label: 'Все, кроме объектов' },
-  { key: 'direct', label: 'Личные' },
-  { key: 'group', label: 'Группы' },
-  { key: 'unread', label: 'Непрочитанные' },
-];
 
 const MESSAGE_TYPE_ICONS = {
   image: 'image-outline',
@@ -85,7 +81,17 @@ export default function ChatsTab({ archive: archiveMode = false }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
-  const [folder, setFolder] = useState('all');
+  const [pickedFolder, setFolder] = useState('all');
+  // Свои папки (общие для веба и телефонов); null — у сервера папок нет
+  const { folders: customFolders, supported: foldersSupported } = useChatFolders();
+  const custom = useMemo(() => customFolders ?? [], [customFolders]);
+  // Открытую свою папку удалили (здесь или на другом устройстве) — «Все»
+  const folder = currentFolderKey(pickedFolder, custom);
+  const customFolder = typeof folder === 'number' ? custom.find((item) => item.id === folder) : undefined;
+  const [foldersOpen, setFoldersOpen] = useState(false);
+  // Меню чата по долгому нажатию и «Новая папка…» из него (чат уже отмечен)
+  const [menuChat, setMenuChat] = useState(null);
+  const [newFolderChatIds, setNewFolderChatIds] = useState(null);
   const [newChatVisible, setNewChatVisible] = useState(false);
   const { closeThen: closeNewChatThen, onDismiss: onNewChatDismiss } = useAfterModalClose();
   const [typing, setTyping] = useState({});
@@ -125,9 +131,10 @@ export default function ChatsTab({ archive: archiveMode = false }) {
   // Возврат на экран (в том числе из переписки) — свежие непрочитанные и превью
   useFocusEffect(useCallback(() => {
     loadChats();
+    if (!archiveMode) reloadChatFolders();
     const timer = setInterval(loadChats, FALLBACK_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [loadChats]));
+  }, [loadChats, archiveMode]));
 
   // Новое сообщение, правка, прочтение, своё прочтение на другом устройстве, восстановление связи с Pusher —
   // обновляем список (несколько событий подряд — одна загрузка)
@@ -199,22 +206,20 @@ export default function ChatsTab({ archive: archiveMode = false }) {
     };
   }, [trimmedQuery]);
 
-  const unreadChats = useMemo(() => chats.filter((chat) => chat.unread_count > 0 && !chat.archived).length, [chats]);
   const archivedChats = useMemo(() => chats.filter((chat) => chat.archived), [chats]);
 
   // «Избранное» в списке всегда, как в вебе: пока сервер его не отдаёт — заглушка под закреплёнными
   const listChats = useMemo(() => withSavedStub(chats), [chats]);
 
-  const visibleChats = useMemo(() => listChats.filter((chat) => {
-    if (archiveMode) return chat.archived;
-    if (chat.archived) return false;
-    if (folder === 'all') return true;
-    if (folder === 'unread') return chat.unread_count > 0 || chat.mentioned;
-    if (folder === 'no-objects') return chat.type !== 'object';
-    // «Избранное» — среди личных
-    if (folder === 'direct') return chat.type === 'direct' || chat.type === 'saved';
-    return chat.type === folder;
-  }), [listChats, folder, archiveMode]);
+  const visibleChats = useMemo(() => {
+    if (archiveMode) return listChats.filter((chat) => chat.archived);
+    return typeof folder === 'number' ? customFolderChats(listChats, customFolder) : builtinFolderChats(listChats, folder);
+  }, [listChats, folder, customFolder, archiveMode]);
+
+  // Вкладки папок: встроенные, затем свои, у каждой — непрочитанные без «без звука»
+  const tabs = useMemo(() => folderTabs(chats, custom), [chats, custom]);
+  // Чаты для выбора в папку и счёта: без архивных и заглушки «Избранного» (как в вебе)
+  const folderChoice = useMemo(() => listChats.filter((chat) => !chat.archived && chat.chat_id !== SAVED_STUB_ID), [listChats]);
 
   // Закреплённые переставляются долгим нажатием и перетаскиванием — только там, где видны все (как в вебе)
   const canReorder = canReorderPinned({ folder, archive: archiveMode, query: trimmedQuery, chats: visibleChats });
@@ -224,6 +229,7 @@ export default function ChatsTab({ archive: archiveMode = false }) {
     sync: pinSync,
     setChats,
     onDragStart: () => openRowRef.current?.close(),
+    onHold: (chatId) => setMenuChat(chatsRef.current.find((chat) => chat.chat_id === chatId) ?? null),
   });
 
   const localMatches = useMemo(() => {
@@ -467,6 +473,13 @@ export default function ChatsTab({ archive: archiveMode = false }) {
             if (item.chat_id === SAVED_STUB_ID) openSaved();
             else openChat(chatRouteParams(item));
           }}
+          // Меню чата (закреплённый, пока их можно переставлять, — удержанием без сдвига, см. onHold)
+          onLongPress={item.pinned && canReorder ? undefined : () => {
+            openRowRef.current?.close();
+            Haptics.selectionAsync().catch(() => {});
+            setMenuChat(item);
+          }}
+          delayLongPress={400}
           accessibilityRole="button"
           accessibilityLabel={`${item.title}${unread ? `, непрочитанных ${item.unread_count}` : ''}`}
         >
@@ -563,7 +576,7 @@ export default function ChatsTab({ archive: archiveMode = false }) {
     );
   };
 
-  const emptyTitle = {
+  const emptyTitle = typeof folder === 'number' ? 'В папке нет чатов' : {
     all: 'Начните первый чат',
     unread: 'Всё прочитано',
     direct: 'Личных чатов нет',
@@ -571,6 +584,35 @@ export default function ChatsTab({ archive: archiveMode = false }) {
     object: 'Чатов объектов нет',
     'no-objects': 'Начните первый чат',
   }[folder];
+
+  // Меню чата и окна папок — и в списке, и в архиве
+  const folderSheets = (
+    <>
+      <ChatMenuSheet
+        chat={menuChat}
+        folders={foldersSupported ? custom : null}
+        current={archiveMode || trimmedQuery ? undefined : customFolder}
+        onClose={() => setMenuChat(null)}
+        onAction={runAction}
+        onNewFolder={(chat) => setNewFolderChatIds([chat.chat_id])}
+      />
+      <FolderEditSheet
+        visible={Boolean(newFolderChatIds)}
+        folder={null}
+        initialChatIds={newFolderChatIds}
+        chats={folderChoice}
+        onClose={() => setNewFolderChatIds(null)}
+      />
+      <FoldersSheet
+        visible={foldersOpen}
+        chats={folderChoice}
+        onClose={() => setFoldersOpen(false)}
+        onDeleted={(id) => {
+          if (pickedFolder === id) setFolder('all');
+        }}
+      />
+    </>
+  );
 
   if (archiveMode) {
     return (
@@ -607,6 +649,7 @@ export default function ChatsTab({ archive: archiveMode = false }) {
             ) : null}
           />
         )}
+        {folderSheets}
       </View>
     );
   }
@@ -648,21 +691,41 @@ export default function ChatsTab({ archive: archiveMode = false }) {
 
       {trimmedQuery ? renderSearch() : (
         <>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.foldersScroll} contentContainerStyle={s.folders}>
-            {FOLDERS.map((item) => {
-              const active = folder === item.key;
-              const label = item.key === 'unread' && unreadChats ? `${item.label} ${unreadChats}` : item.label;
-              return (
-                <TouchableOpacity
-                  key={item.key}
-                  onPress={() => setFolder(item.key)}
-                  style={[s.chip, active && { backgroundColor: theme.text }]}
-                >
-                  <Text style={[s.chipText, active && { color: theme.background, fontWeight: '600' }]}>{label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
+          <View style={s.foldersBar}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.foldersScroll} contentContainerStyle={s.folders}>
+              {tabs.map((item) => {
+                const active = folder === item.key;
+                return (
+                  <TouchableOpacity
+                    key={item.key}
+                    onPress={() => setFolder(item.key)}
+                    style={[s.chip, active && { backgroundColor: theme.text }]}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                  >
+                    <Text style={[s.chipText, active && { color: theme.background, fontWeight: '600' }]} numberOfLines={1}>{item.label}</Text>
+                    {item.unread ? (
+                      <View style={[s.chipBadge, { backgroundColor: active ? theme.background : theme.textMuted }]}>
+                        <Text style={[s.chipBadgeText, { color: active ? theme.text : theme.background }]}>
+                          {item.unread > 99 ? '99+' : item.unread}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+            {foldersSupported ? (
+              <TouchableOpacity
+                onPress={() => setFoldersOpen(true)}
+                hitSlop={8}
+                style={s.foldersEdit}
+                accessibilityLabel="Папки с чатами"
+              >
+                <Ionicons name="options-outline" size={20} color={theme.textSecondary} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
 
           {loading ? (
             <ActivityIndicator style={s.loader} size="large" color={theme.accent} />
@@ -692,7 +755,7 @@ export default function ChatsTab({ archive: archiveMode = false }) {
                 ListEmptyComponent={(
                   <View style={s.empty}>
                     <Ionicons
-                      name={folder === 'object' ? 'flash-outline' : folder === 'group' ? 'people-outline' : 'chatbubbles-outline'}
+                      name={typeof folder === 'number' ? 'folder-open-outline' : folder === 'object' ? 'flash-outline' : folder === 'group' ? 'people-outline' : 'chatbubbles-outline'}
                       size={56}
                       color={theme.textMuted}
                     />
@@ -733,6 +796,7 @@ export default function ChatsTab({ archive: archiveMode = false }) {
         )}
         onDismiss={onNewChatDismiss}
       />
+      {folderSheets}
     </View>
   );
 }
@@ -763,11 +827,15 @@ const styles = (theme) => StyleSheet.create({
     backgroundColor: theme.surfaceAlt,
   },
   searchInput: { flex: 1, fontSize: 16, color: theme.text, paddingVertical: 0 },
+  foldersBar: { flexDirection: 'row', alignItems: 'center' },
   // flexShrink: 0 — иначе на маленьком экране длинный список чатов сжимает строку вкладок (ScrollView по умолчанию сжимается)
-  foldersScroll: { flexGrow: 0, flexShrink: 0 },
+  foldersScroll: { flex: 1, flexGrow: 1, flexShrink: 0 },
   folders: { gap: 8, paddingHorizontal: 16, paddingVertical: 10 },
-  chip: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: theme.surfaceAlt },
-  chipText: { fontSize: 14, color: theme.textSecondary, fontWeight: '500' },
+  foldersEdit: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', marginRight: 6 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: theme.surfaceAlt },
+  chipText: { fontSize: 14, color: theme.textSecondary, fontWeight: '500', maxWidth: 160 },
+  chipBadge: { minWidth: 18, height: 18, paddingHorizontal: 5, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  chipBadgeText: { fontSize: 11, fontWeight: '700' },
   loader: { marginTop: 48 },
   row: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, gap: 14, backgroundColor: theme.background },
   rowBody: {

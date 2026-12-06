@@ -11,6 +11,13 @@ import { navigationRef } from '../services/navigationRef';
 import { isProductionNotice, productionNoticeTarget, taskOpenAction } from '../services/productionPush';
 import { setOpenChatsOnStart } from '../services/startScreen';
 import { clearMessengerSettings, setMessengerSettings, setMessengerSettingsLoader } from '../services/messengerSettings';
+import {
+  clearChatFolders,
+  restoreChatFolders,
+  setChatFolders,
+  setChatFoldersLoader,
+  setChatFoldersUnsupported,
+} from '../services/chatFolders';
 import { RESYNC_EVENT } from '../services/pusherResync';
 import { createLoadQueue } from '../utils/loadQueue';
 import { readNotificationIds } from '../utils/chatSync';
@@ -40,8 +47,9 @@ const dismissReadNotifications = (chatId, lastReadId) => {
  * Мессенджер вне экранов чата:
  * - число непрочитанных (значок на вкладке и иконке) — после входа, при возврате в приложение, при новых сообщениях
  *   и прочтении на другом своём устройстве;
- * - настройки мессенджера (общие для веба и всех телефонов) — в общий источник services/messengerSettings: после входа,
- *   при возврате в приложение, после восстановления связи и при изменении на другом устройстве;
+ * - настройки мессенджера (общие для веба и всех телефонов) — в общий источник services/messengerSettings, свои папки
+ *   чатов — в services/chatFolders: после входа, при возврате в приложение, после восстановления связи и при изменении
+ *   на другом устройстве;
  * - «в сети»: пока приложение открыто, раз в минуту отмечаемся на сервере;
  * - нажатие на уведомление о сообщении открывает нужный чат (в том числе при запуске приложения из уведомления),
  *   на уведомление «Производства» — задание или план-график.
@@ -54,6 +62,7 @@ export const useMessengerSync = (isLoggedIn) => {
     if (!isLoggedIn) {
       setTotalUnread(0);
       clearMessengerSettings();
+      clearChatFolders();
       return undefined;
     }
 
@@ -88,6 +97,18 @@ export const useMessengerSync = (isLoggedIn) => {
     // Профиль при открытии перечитывает настройки этой же очередью
     const releaseLoader = setMessengerSettingsLoader(loadSettings);
 
+    // Свои папки чатов — так же по очереди; у старого сервера их нет (404)
+    const loadFolders = createLoadQueue(async () => {
+      try {
+        const data = await messengerAPI.getFolders();
+        if (active) setChatFolders(data);
+      } catch (error) {
+        if (active && error?.response?.status === 404) setChatFoldersUnsupported();
+      }
+    });
+    const releaseFoldersLoader = setChatFoldersLoader(loadFolders);
+    restoreChatFolders();
+
     refresh();
     ping();
     // Кнопки «Ответить» / «Прочитано» у уведомлений (iOS берёт их по категории из push) и ответы из
@@ -95,6 +116,7 @@ export const useMessengerSync = (isLoggedIn) => {
     ensureMessageCategory();
     flushReplies().catch(() => {});
     loadSettings();
+    loadFolders();
     const presenceTimer = setInterval(ping, PRESENCE_INTERVAL_MS);
     const appState = AppState.addEventListener('change', (state) => {
       if (state === 'active') {
@@ -102,6 +124,7 @@ export const useMessengerSync = (isLoggedIn) => {
         ping();
         flushReplies().catch(() => {});
         loadSettings();
+        loadFolders();
       }
     });
     const unsubscribe = subscribeMessengerEvents((name, data) => {
@@ -109,6 +132,7 @@ export const useMessengerSync = (isLoggedIn) => {
       if (name === 'message.created' && Number(data?.chat_id) !== getActiveChatId()) refreshSoon();
       if (name === 'message.deleted' || name === 'messages.hidden' || name === 'chat.updated') refreshSoon();
       if (name === 'chat.updated' && data?.settings) loadSettings();
+      if (name === 'chat.updated' && data?.folders) loadFolders();
       // Прочитано на другом своём устройстве (новый сервер); своё прочтение открытого чата здесь уже учтено
       if (name === 'chat.read_mine' && Number(data?.chat_id) !== getActiveChatId()) {
         refreshSoon();
@@ -118,6 +142,7 @@ export const useMessengerSync = (isLoggedIn) => {
       if (name === RESYNC_EVENT) {
         refreshSoon();
         loadSettings();
+        loadFolders();
       }
     });
     // Уведомление о сообщении, пришедшее при открытом приложении: значок на «Чатах» обновляется,
@@ -129,6 +154,7 @@ export const useMessengerSync = (isLoggedIn) => {
     return () => {
       active = false;
       releaseLoader();
+      releaseFoldersLoader();
       clearTimeout(timer);
       clearInterval(presenceTimer);
       appState.remove();
