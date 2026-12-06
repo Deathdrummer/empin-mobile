@@ -1,4 +1,4 @@
-import { Linking, Alert } from 'react-native';
+import { Linking, Alert, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { restoreStatusBar } from '../utils/statusBar';
@@ -16,9 +16,12 @@ const openSettingsAlert = (title) => Alert.alert(title, '', [
  * Возвращает локальный адрес файла или null (отмена, нет доступа).
  */
 export const pickAvatarPhoto = async (source) => {
+  // Галерея на Android — системный выбор фото: доступа к фото не нужно, и его нет в манифесте (правило Google Play)
   const permission = source === 'camera'
     ? await ImagePicker.requestCameraPermissionsAsync()
-    : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    : Platform.OS === 'android'
+      ? { granted: true }
+      : await ImagePicker.requestMediaLibraryPermissionsAsync();
   if (!permission.granted) {
     openSettingsAlert(source === 'camera' ? 'Доступ к камере' : 'Доступ к фото');
     return null;
