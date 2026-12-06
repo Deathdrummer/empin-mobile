@@ -110,16 +110,22 @@ export const MessageReactions = ({ reactions, myId, isMine, theme, dust, animate
   // Высота ряда — одним плавным движением: с первой плашкой пузырь растёт, после ухода последней уменьшается,
   // а не прыгает на высоту ряда (как в вебе, dc952c7). Плашки меряются в слое вне потока: в потоке ряд
   // заданной высоты сжимает новую плашку под себя, и замер не меняется. Плашки при показе — первый замер
-  // в потоке, без анимации
+  // в потоке, без анимации; его высота — и в обычном стиле, чтобы ряд не схлопнулся на кадр до анимированного
   const hasItems = items.length > 0;
-  const [measured, setMeasured] = useState(!hasItems);
+  // Последняя высота (null — ещё не мерили) — в JS: без чтения значения с потока интерфейса на каждом замере
+  const heightRef = useRef(hasItems ? null : 0);
+  const [firstHeight, setFirstHeight] = useState(heightRef.current);
   const rowHeight = useSharedValue(hasItems ? -1 : 0);
   const smooth = animate && !reducedMotion;
   const onRowLayout = useCallback((event) => {
     const { height } = event.nativeEvent.layout;
-    rowHeight.value = smooth && rowHeight.value >= 0 ? withTiming(height, ROW_RESIZE) : height;
-    setMeasured(true);
+    const last = heightRef.current;
+    if (height === last) return;
+    heightRef.current = height;
+    rowHeight.value = smooth && last !== null ? withTiming(height, ROW_RESIZE) : height;
+    if (last === null) setFirstHeight(height);
   }, [rowHeight, smooth]);
+  const measured = firstHeight !== null;
   const rowStyle = useAnimatedStyle(() => (rowHeight.value < 0 ? { marginTop: hasItems ? -ROW_OVERLAP : 0 } : {
     height: rowHeight.value,
     // Ряд заходит на пузырь на ROW_OVERLAP — без плашек и отступа нет
@@ -128,8 +134,12 @@ export const MessageReactions = ({ reactions, myId, isMine, theme, dust, animate
 
   return (
     <LayoutAnimationConfig skipEntering>
-      <Animated.View style={[styles.rowBox, rowStyle]}>
-        <View onLayout={onRowLayout} style={measured && styles.measure}>
+      {/* Ряд во всю ширину заходит на пузырь: касания мимо плашек — пузырю */}
+      <Animated.View
+        pointerEvents="box-none"
+        style={[styles.rowBox, measured && { height: firstHeight, marginTop: -Math.min(ROW_OVERLAP, firstHeight) }, rowStyle]}
+      >
+        <View pointerEvents="box-none" onLayout={onRowLayout} style={measured && styles.measure}>
           <View style={[styles.reactions, isMine ? styles.reactionsMine : styles.reactionsTheirs]}>
             {items.map(({ key, group, leaving: item }) => {
               const face = <ChipFace group={group} people={people} theme={theme} />;
