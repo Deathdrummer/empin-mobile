@@ -198,6 +198,8 @@ export default function ChatScreen({ navigation, route }) {
   const [me, setMe] = useState({ staffId: null, userId: null });
   const [info, setInfo] = useState(null);
   const [messages, setMessages] = useState([]);
+  // Пришла хоть одна страница ленты (нового личного чата ещё нет на сервере — грузить нечего)
+  const [feedLoaded, setFeedLoaded] = useState(!params.chatId);
   const [peerLastReadId, setPeerLastReadId] = useState(null);
   const [membersRead, setMembersRead] = useState({});
   const [membersJoined, setMembersJoined] = useState({});
@@ -322,6 +324,7 @@ export default function ChatScreen({ navigation, route }) {
   }, []);
 
   const applyPage = useCallback((data) => {
+    setFeedLoaded(true);
     setPeerLastReadId(data.peer_last_read_id ?? null);
     if (data.members_read) setMembersRead(data.members_read);
     if (data.members_joined) setMembersJoined(data.members_joined);
@@ -581,7 +584,7 @@ export default function ChatScreen({ navigation, route }) {
 
   // Голосовые ленты — общему плееру: ⏮/⏭ и автоследующее (подпись автора — как в пузыре)
   const voiceAuthor = useCallback((message) => (isMine(message) ? 'Вы' : shortName(message.from)), [isMine]);
-  useVoicePlaylist(chatId, messages, { mediaOf: normalizeMedia, authorOf: voiceAuthor, chatType, title });
+  useVoicePlaylist(chatId, feedLoaded ? messages : null, { mediaOf: normalizeMedia, authorOf: voiceAuthor, chatType, title });
 
   const markRead = useCallback((list) => {
     if (!chatId || !focusedRef.current || AppState.currentState !== 'active') return;

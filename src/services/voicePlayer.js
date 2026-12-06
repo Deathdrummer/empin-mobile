@@ -330,11 +330,19 @@ export const useVoiceTrackState = (key) => useSyncExternalStore(
   () => (state.track && state.track.key === key ? state : IDLE),
 );
 
+/**
+ * Лента чата → его плейлист. messages = null — лента ещё не загружена (повторный вход в чат, нет связи):
+ * прежний плейлист остаётся, иначе ⏭ и автоследующее играющего голосового не сработали бы (как в вебе)
+ */
+export const syncVoicePlaylist = (chatId, messages, { mediaOf, authorOf, chatType, title }) => {
+  if (!chatId || !messages) return;
+  setVoicePlaylist(chatId, tracksOf(messages, { mediaOf, authorOf, chat: { chatId, chatType, title } }));
+};
+
 /** Лента чата сообщает свои голосовые общему плееру */
 export const useVoicePlaylist = (chatId, messages, { mediaOf, authorOf, chatType, title }) => {
   useEffect(() => {
-    if (!chatId) return;
-    setVoicePlaylist(chatId, tracksOf(messages, { mediaOf, authorOf, chat: { chatId, chatType, title } }));
+    syncVoicePlaylist(chatId, messages, { mediaOf, authorOf, chatType, title });
   }, [chatId, messages, mediaOf, authorOf, chatType, title]);
 };
 
