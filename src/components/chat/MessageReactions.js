@@ -1,6 +1,7 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
+  Easing,
   LayoutAnimationConfig,
   LinearTransition,
   ZoomIn,
@@ -8,6 +9,7 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { chipAvatars, chipsWithLeaving, groupReactions, nextLeaving } from '../../utils/reactionChips';
 import { Avatar } from './Avatar';
@@ -22,6 +24,9 @@ const REACTION_MOVE = LinearTransition.duration(180);
 const LEAVE_SPRING = { stiffness: 600, damping: 26, mass: 0.6 };
 const LEAVE_MS = 260;
 const AVATAR_SIZE = 18;
+// Изменение высоты ряда — как в вебе: 0,25 с, ease [0.4, 0, 0.2, 1]
+const ROW_RESIZE = { duration: 250, easing: Easing.bezier(0.4, 0, 0.2, 1) };
+const ROW_OVERLAP = 6;
 
 let leavingSeq = 0;
 const nextLeavingId = () => {
@@ -102,41 +107,64 @@ export const MessageReactions = ({ reactions, myId, isMine, theme, dust, animate
 
   const items = chipsWithLeaving(groups, leaving);
 
+  // Высота ряда — одним плавным движением: с первой плашкой пузырь растёт, после ухода последней уменьшается,
+  // а не прыгает на высоту ряда (как в вебе, dc952c7). Плашки меряются в слое вне потока: в потоке ряд
+  // заданной высоты сжимает новую плашку под себя, и замер не меняется. Плашки при показе — первый замер
+  // в потоке, без анимации
+  const hasItems = items.length > 0;
+  const [measured, setMeasured] = useState(!hasItems);
+  const rowHeight = useSharedValue(hasItems ? -1 : 0);
+  const smooth = animate && !reducedMotion;
+  const onRowLayout = useCallback((event) => {
+    const { height } = event.nativeEvent.layout;
+    rowHeight.value = smooth && rowHeight.value >= 0 ? withTiming(height, ROW_RESIZE) : height;
+    setMeasured(true);
+  }, [rowHeight, smooth]);
+  const rowStyle = useAnimatedStyle(() => (rowHeight.value < 0 ? { marginTop: hasItems ? -ROW_OVERLAP : 0 } : {
+    height: rowHeight.value,
+    // Ряд заходит на пузырь на ROW_OVERLAP — без плашек и отступа нет
+    marginTop: -Math.min(ROW_OVERLAP, rowHeight.value),
+  }));
+
   return (
     <LayoutAnimationConfig skipEntering>
-      {items.length ? (
-        <View style={[styles.reactions, isMine ? styles.reactionsMine : styles.reactionsTheirs]}>
-          {items.map(({ key, group, leaving: item }) => {
-            const face = <ChipFace group={group} people={people} theme={theme} />;
-            if (item) {
-              const size = sizesRef.current.get(group.emoji);
-              return item.dissolve && size && !reducedMotion ? (
-                <ReactionDust key={key} width={size.width} height={size.height} onDone={() => finish(item.id)}>{face}</ReactionDust>
-              ) : (
-                <SpringLeave key={key} onDone={() => finish(item.id)}>{face}</SpringLeave>
+      <Animated.View style={[styles.rowBox, rowStyle]}>
+        <View onLayout={onRowLayout} style={measured && styles.measure}>
+          <View style={[styles.reactions, isMine ? styles.reactionsMine : styles.reactionsTheirs]}>
+            {items.map(({ key, group, leaving: item }) => {
+              const face = <ChipFace group={group} people={people} theme={theme} />;
+              if (item) {
+                const size = sizesRef.current.get(group.emoji);
+                return item.dissolve && size && !reducedMotion ? (
+                  <ReactionDust key={key} width={size.width} height={size.height} onDone={() => finish(item.id)}>{face}</ReactionDust>
+                ) : (
+                  <SpringLeave key={key} onDone={() => finish(item.id)}>{face}</SpringLeave>
+                );
+              }
+              return (
+                <Animated.View
+                  key={key}
+                  entering={animate ? REACTION_APPEAR : undefined}
+                  layout={animate ? REACTION_MOVE : undefined}
+                  onLayout={(event) => sizesRef.current.set(group.emoji, event.nativeEvent.layout)}
+                >
+                  <Pressable onPress={() => onPress(group.emoji, group.mine)}>{face}</Pressable>
+                </Animated.View>
               );
-            }
-            return (
-              <Animated.View
-                key={key}
-                entering={animate ? REACTION_APPEAR : undefined}
-                layout={animate ? REACTION_MOVE : undefined}
-                onLayout={(event) => sizesRef.current.set(group.emoji, event.nativeEvent.layout)}
-              >
-                <Pressable onPress={() => onPress(group.emoji, group.mine)}>{face}</Pressable>
-              </Animated.View>
-            );
-          })}
+            })}
+          </View>
         </View>
-      ) : null}
+      </Animated.View>
     </LayoutAnimationConfig>
   );
 };
 
 const styles = StyleSheet.create({
-  reactions: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: -6, maxWidth: '82%' },
-  reactionsMine: { justifyContent: 'flex-end', paddingRight: 6 },
-  reactionsTheirs: { justifyContent: 'flex-start', paddingLeft: 6 },
+  rowBox: { alignSelf: 'stretch' },
+  measure: { position: 'absolute', top: 0, left: 0, right: 0 },
+  reactions: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, maxWidth: '82%' },
+  reactionsMine: { alignSelf: 'flex-end', justifyContent: 'flex-end', paddingRight: 6 },
+  reactionsTheirs: { alignSelf: 'flex-start', justifyContent: 'flex-start', paddingLeft: 6 },
   reaction: {
     flexDirection: 'row',
     alignItems: 'center',
