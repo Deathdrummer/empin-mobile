@@ -198,8 +198,8 @@ export default function ChatScreen({ navigation, route }) {
   const [me, setMe] = useState({ staffId: null, userId: null });
   const [info, setInfo] = useState(null);
   const [messages, setMessages] = useState([]);
-  // Пришла хоть одна страница ленты (нового личного чата ещё нет на сервере — грузить нечего)
-  const [feedLoaded, setFeedLoaded] = useState(!params.chatId);
+  // Пришла хоть одна страница ленты (и для чата, открытого по сотруднику: он может быть уже с голосовыми)
+  const [feedLoaded, setFeedLoaded] = useState(false);
   const [peerLastReadId, setPeerLastReadId] = useState(null);
   const [membersRead, setMembersRead] = useState({});
   const [membersJoined, setMembersJoined] = useState({});
@@ -1259,7 +1259,7 @@ export default function ChatScreen({ navigation, route }) {
       return;
     }
     const images = items.filter((media) => media.type === 'image');
-    // Уже показанные в ленте фото — из кэша телефона, без повторной загрузки
+    // Оригиналы (в ленте — уменьшенные копии); уже открытые — из кэша телефона, без повторной загрузки
     const uris = await Promise.all(images.map((media) => cachedFileUri(media.uri)));
     setImageViewer({ images: uris.map((uri) => ({ uri })), items: images, index: Math.max(0, images.indexOf(item)) });
   }, []);
