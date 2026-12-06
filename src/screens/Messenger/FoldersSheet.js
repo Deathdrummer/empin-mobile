@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView, ScrollView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -7,7 +7,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import Toast from 'react-native-toast-message';
 import { messengerAPI } from '../../services/api';
-import { reloadChatFolders, setChatFolders, useChatFolders } from '../../services/chatFolders';
+import { changeChatFolders, useChatFolders } from '../../services/chatFolders';
 import { useTheme } from '../../theme';
 import { Sheet } from '../../components/ui/Sheet';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
@@ -64,7 +64,7 @@ export default function FoldersSheet({ visible, chats, onClose, onDeleted }) {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
   }, []);
 
-  // Отпустили: новый порядок сразу на экране, затем на сервер; ошибка — порядок с сервера
+  // Отпустили: новый порядок сразу на экране, затем на сервер; ошибка — прежний порядок
   const onDrop = useCallback(async (fromIndex, toIndex) => {
     setDragging(false);
     const ids = list.map((folder) => folder.id);
@@ -76,13 +76,15 @@ export default function FoldersSheet({ visible, chats, onClose, onDeleted }) {
       return;
     }
     resetPending.current = true;
-    setChatFolders({ folders: orderedFolders(list, next) });
+    const finish = changeChatFolders(orderedFolders(list, next));
+    let ok = false;
     try {
       await messengerAPI.orderFolders(next);
+      ok = true;
     } catch (error) {
       Toast.show({ type: 'error', text1: 'Не удалось сохранить порядок', text2: 'Попробуйте ещё раз', position: 'top' });
     }
-    reloadChatFolders();
+    finish(ok);
   }, [list, from, dy, active]);
 
   const confirmRemove = async () => {
@@ -90,10 +92,9 @@ export default function FoldersSheet({ visible, chats, onClose, onDeleted }) {
     setBusy(true);
     try {
       await messengerAPI.deleteFolder(remove.id);
-      setChatFolders({ folders: list.filter((folder) => folder.id !== remove.id) });
+      changeChatFolders(list.filter((folder) => folder.id !== remove.id))(true);
       onDeleted?.(remove.id);
       setRemove(null);
-      reloadChatFolders();
     } catch (error) {
       Toast.show({ type: 'error', text1: 'Не удалось удалить папку', text2: 'Попробуйте ещё раз', position: 'top' });
     } finally {
@@ -107,6 +108,7 @@ export default function FoldersSheet({ visible, chats, onClose, onDeleted }) {
     <Sheet visible={visible} onClose={onClose} title="Папки с чатами">
       {/* Свой стиль: по умолчанию корень растягивается (flex: 1) и в шторке по содержимому схлопывается */}
       <GestureHandlerRootView style={s.body}>
+        {folders === null ? <ActivityIndicator style={s.loader} size="large" color={theme.accent} /> : (
         <ScrollView bounces={false} scrollEnabled={!dragging}>
           <View style={[s.list, { height: list.length * ROW_HEIGHT }]}>
             {list.map((folder) => (
@@ -133,6 +135,7 @@ export default function FoldersSheet({ visible, chats, onClose, onDeleted }) {
             <Text style={[s.createText, { color: theme.accent }]}>Создать новую папку</Text>
           </Pressable>
         </ScrollView>
+        )}
       </GestureHandlerRootView>
 
       <FolderEditSheet
@@ -228,6 +231,7 @@ const FolderRow = ({ folder, count, drag, theme, s, onEdit, onRemove }) => {
 
 const styles = (theme) => StyleSheet.create({
   body: { flexShrink: 1 },
+  loader: { marginVertical: 32 },
   list: { position: 'relative' },
   row: {
     position: 'absolute',

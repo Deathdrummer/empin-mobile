@@ -39,6 +39,7 @@ import { VoicePlayerOverlay } from './src/components/chat/VoicePlayerBar';
 import { resetVoicePlayer } from './src/services/voicePlayer';
 import { resetMediaSpeedsSync } from './src/services/mediaSpeeds';
 import { clearMessengerSettings } from './src/services/messengerSettings';
+import { CHAT_FOLDERS_STORAGE_KEY } from './src/services/chatFolders';
 import { useMessengerSync } from './src/hooks/useMessengerSync';
 import { navigationRef } from './src/services/navigationRef';
 import { GlobalCallModal } from './src/components/messenger/GlobalCallModal';
@@ -107,7 +108,7 @@ export default function App() {
       await Promise.allSettled([
         disconnectPusher(),
         disableIosVoip(),
-        AsyncStorage.multiRemove(['token', 'user', 'permissions', TOKEN_SERVER_STORAGE_KEY, '@pendingCall', DRAFTS_STORAGE_KEY, START_SCREEN_STORAGE_KEY, PRODUCTION_CACHE_KEY]),
+        AsyncStorage.multiRemove(['token', 'user', 'permissions', TOKEN_SERVER_STORAGE_KEY, '@pendingCall', DRAFTS_STORAGE_KEY, START_SCREEN_STORAGE_KEY, PRODUCTION_CACHE_KEY, CHAT_FOLDERS_STORAGE_KEY]),
         // Неотправленные ответы из уведомлений не должны уйти от имени следующего пользователя
         clearPendingReplies(),
         // Неотправленная переписка заданий не должна уйти от имени следующего сотрудника

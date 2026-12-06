@@ -12,11 +12,12 @@ import { isProductionNotice, productionNoticeTarget, taskOpenAction } from '../s
 import { setOpenChatsOnStart } from '../services/startScreen';
 import { clearMessengerSettings, setMessengerSettings, setMessengerSettingsLoader } from '../services/messengerSettings';
 import {
+  chatFoldersRequestStamp,
   clearChatFolders,
   restoreChatFolders,
-  setChatFolders,
   setChatFoldersLoader,
   setChatFoldersUnsupported,
+  setServerChatFolders,
 } from '../services/chatFolders';
 import { RESYNC_EVENT } from '../services/pusherResync';
 import { createLoadQueue } from '../utils/loadQueue';
@@ -100,8 +101,9 @@ export const useMessengerSync = (isLoggedIn) => {
     // Свои папки чатов — так же по очереди; у старого сервера их нет (404)
     const loadFolders = createLoadQueue(async () => {
       try {
+        const stamp = chatFoldersRequestStamp();
         const data = await messengerAPI.getFolders();
-        if (active) setChatFolders(data);
+        if (active) setServerChatFolders(data, stamp);
       } catch (error) {
         if (active && error?.response?.status === 404) setChatFoldersUnsupported();
       }
@@ -130,7 +132,9 @@ export const useMessengerSync = (isLoggedIn) => {
     const unsubscribe = subscribeMessengerEvents((name, data) => {
       // Открытый чат сам отмечает прочитанное и обновляет счётчик
       if (name === 'message.created' && Number(data?.chat_id) !== getActiveChatId()) refreshSoon();
-      if (name === 'message.deleted' || name === 'messages.hidden' || name === 'chat.updated') refreshSoon();
+      // Изменили свои папки — список чатов тот же
+      const foldersOnly = name === 'chat.updated' && data?.folders && data?.chat_id == null;
+      if (name === 'message.deleted' || name === 'messages.hidden' || (name === 'chat.updated' && !foldersOnly)) refreshSoon();
       if (name === 'chat.updated' && data?.settings) loadSettings();
       if (name === 'chat.updated' && data?.folders) loadFolders();
       // Прочитано на другом своём устройстве (новый сервер); своё прочтение открытого чата здесь уже учтено

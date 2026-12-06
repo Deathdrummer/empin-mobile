@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 import { messengerAPI } from '../../services/api';
-import { reloadChatFolders, setChatFolders } from '../../services/chatFolders';
+import { changeChatFolders } from '../../services/chatFolders';
 import { useTheme } from '../../theme';
 import { Sheet } from '../../components/ui/Sheet';
 import { PinIcon } from '../../components/chat/PinIcon';
@@ -14,9 +14,10 @@ import { SAVED_STUB_ID } from '../../utils/pinnedOrder';
 /**
  * Меню чата по долгому нажатию — как меню правого клика веба (ChatRowMenu.tsx): действия смахивания, «Добавить
  * в папку» (свои папки галочками и «Новая папка…»), в открытой своей папке — «Убрать из папки».
- * folders — свои папки (null — у сервера папок нет), current — открытая своя папка.
+ * folders — свои папки (null — у сервера папок нет), current — открытая своя папка. onNewFolder(chat) — закрыть меню
+ * и открыть новую папку (после onDismiss: на iOS окно, открытое во время закрытия другого, не появляется).
  */
-export default function ChatMenuSheet({ chat, folders, current, onClose, onAction, onNewFolder }) {
+export default function ChatMenuSheet({ chat, folders, current, onClose, onDismiss, onAction, onNewFolder }) {
   const theme = useTheme();
   const s = styles(theme);
   const [level, setLevel] = useState('main');
@@ -33,19 +34,22 @@ export default function ChatMenuSheet({ chat, folders, current, onClose, onActio
   const canFolder = Boolean(shown) && Array.isArray(folders) && shown.chat_id !== SAVED_STUB_ID;
   const inCurrent = Boolean(current && shown && current.chat_ids.includes(shown.chat_id));
 
-  // Чат в папку и из неё — сразу на экране, затем на сервер; ошибка — список с сервера
+  // Чат в папку и из неё — сразу на экране, затем на сервер (только состав: название и значок могли сменить
+  // на другом устройстве); ошибка — прежний список
   const toggle = async (folder, close) => {
     if (busy || !shown) return;
     setBusy(true);
     const chatIds = toggledChatIds(folder, shown.chat_id);
-    setChatFolders({ folders: folders.map((item) => (item.id === folder.id ? { ...item, chat_ids: chatIds } : item)) });
+    const finish = changeChatFolders(folders.map((item) => (item.id === folder.id ? { ...item, chat_ids: chatIds } : item)));
+    let ok = false;
     try {
-      await messengerAPI.updateFolder(folder.id, { name: folder.name, icon: folder.icon, chatIds });
+      await messengerAPI.updateFolder(folder.id, { chatIds });
+      ok = true;
     } catch (error) {
       Toast.show({ type: 'error', text1: 'Не удалось изменить папку', text2: 'Попробуйте ещё раз', position: 'top' });
     } finally {
       setBusy(false);
-      reloadChatFolders();
+      finish(ok);
       if (close) onClose();
     }
   };
@@ -99,16 +103,14 @@ export default function ChatMenuSheet({ chat, folders, current, onClose, onActio
       () => toggle(folder, false),
       folder.chat_ids.includes(shown.chat_id) ? <Ionicons name="checkmark" size={22} color={theme.accent} /> : null,
     )),
-    item('new', ion('add'), 'Новая папка…', () => {
-      onClose();
-      onNewFolder(shown);
-    }),
+    item('new', ion('add'), 'Новая папка…', () => onNewFolder(shown)),
   ] : [];
 
   return (
     <Sheet
       visible={Boolean(chat)}
       onClose={onClose}
+      onDismiss={onDismiss}
       title={level === 'folders' ? 'Добавить в папку' : (shown?.title ?? '')}
     >
       <View style={s.list}>{level === 'folders' ? folderItems : main}</View>

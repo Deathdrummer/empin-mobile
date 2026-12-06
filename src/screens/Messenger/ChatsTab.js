@@ -92,6 +92,7 @@ export default function ChatsTab({ archive: archiveMode = false }) {
   // Меню чата по долгому нажатию и «Новая папка…» из него (чат уже отмечен)
   const [menuChat, setMenuChat] = useState(null);
   const [newFolderChatIds, setNewFolderChatIds] = useState(null);
+  const { closeThen: closeMenuThen, onDismiss: onMenuDismiss } = useAfterModalClose();
   const [newChatVisible, setNewChatVisible] = useState(false);
   const { closeThen: closeNewChatThen, onDismiss: onNewChatDismiss } = useAfterModalClose();
   const [typing, setTyping] = useState({});
@@ -146,6 +147,8 @@ export default function ChatsTab({ archive: archiveMode = false }) {
         return;
       }
       if (name === 'chat.pinned') return;
+      // Изменили свои папки — чаты те же
+      if (name === 'chat.updated' && data?.folders && data?.chat_id == null) return;
       // Своё прочтение открытого чата: список перечитается при возврате на него
       if (name === 'chat.read_mine' && Number(data?.chat_id) === getActiveChatId()) return;
       // Своё сообщение (с другого устройства) — собеседник печатать не перестал
@@ -593,8 +596,9 @@ export default function ChatsTab({ archive: archiveMode = false }) {
         folders={foldersSupported ? custom : null}
         current={archiveMode || trimmedQuery ? undefined : customFolder}
         onClose={() => setMenuChat(null)}
+        onDismiss={onMenuDismiss}
         onAction={runAction}
-        onNewFolder={(chat) => setNewFolderChatIds([chat.chat_id])}
+        onNewFolder={(chat) => closeMenuThen(() => setMenuChat(null), () => setNewFolderChatIds([chat.chat_id]))}
       />
       <FolderEditSheet
         visible={Boolean(newFolderChatIds)}
