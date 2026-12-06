@@ -50,5 +50,14 @@ export const keptMediaPaths = (original, kept) => {
   return after;
 };
 
+/**
+ * Плитка фото или видео в ленте и в «Медиа» (как mediaThumbUrl веба): уменьшенная копия сервера, иначе кадр видео
+ * или само фото. Оригинал — только на весь экран. У маленьких фото, GIF и старого сервера копии нет.
+ */
+export const mediaTileUri = (item) => {
+  if (!item) return undefined;
+  return item.previewUri ?? (item.type === 'video' ? item.thumbnailUri : item.uri);
+};
+
 /** Сохранить правку можно с текстом или хотя бы с одним оставленным вложением. */
 export const canSaveEdit = (text, kept) => !!(text && text.trim()) || (kept || []).length > 0;

@@ -103,6 +103,8 @@ export const normalizeMedia = (media) => {
         uri: item.localUri || (item.path?.startsWith('http') ? item.path : `${SERVER_URL}${item.path ?? ''}`),
         // Кадр-превью видео (снимается на телефоне отправителя)
         thumbnailUri: item.localThumbnail || (item.thumbnail ? (item.thumbnail.startsWith('http') ? item.thumbnail : `${SERVER_URL}${item.thumbnail}`) : undefined),
+        // Уменьшенная копия фото или кадра видео — для плиток; полный экран берёт uri
+        previewUri: item.preview ? (item.preview.startsWith('http') ? item.preview : `${SERVER_URL}${item.preview}`) : undefined,
       };
     });
 };

@@ -26,6 +26,7 @@ import { VideoViewer } from '../../components/chat/VideoViewer';
 import { ViewerHeader } from '../../components/chat/ViewerHeader';
 import { VoiceMessage } from '../../components/chat/VoiceMessage';
 import { formatDateSeparator, formatFileSize, formatMessageTime, formatMonthTitle } from '../../utils/chatFormat';
+import { mediaTileUri } from '../../utils/chatMedia';
 import { linkHref } from '../../utils/richText';
 import { getUserFacingError } from '../../utils/userFacingError';
 
@@ -154,13 +155,13 @@ export default function ChatMediaScreen({ navigation, route }) {
         >
           {item.media.type === 'video' ? (
             <>
-              {item.media.thumbnailUri ? <CachedImage uri={item.media.thumbnailUri} style={{ width: tile, height: tile }} /> : null}
+              {mediaTileUri(item.media) ? <CachedImage uri={mediaTileUri(item.media)} style={{ width: tile, height: tile }} /> : null}
               <View style={s.videoBadge}>
                 <Ionicons name="play" size={12} color="#FFFFFF" />
               </View>
             </>
           ) : (
-            <CachedImage uri={item.media.uri} style={{ width: tile, height: tile }} transition={0} />
+            <CachedImage uri={mediaTileUri(item.media)} style={{ width: tile, height: tile }} transition={0} />
           )}
         </Pressable>
       ))}
