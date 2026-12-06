@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useState } from 'react';
 import { Image } from 'expo-image';
 
 /**
@@ -34,3 +34,16 @@ export const CachedImage = ({ uri, style, contentFit = 'cover', transition = 150
     accessibilityLabel={accessibilityLabel}
   />
 );
+
+/**
+ * Плитка из уменьшенной копии (preview): копия не загрузилась (сервер её пересоздаёт, удалили) — fallbackUri
+ * (оригинал или кадр видео).
+ */
+export const PreviewImage = ({ uri, fallbackUri, ...props }) => {
+  const [failed, setFailed] = useState(null);
+  const shown = failed === uri && fallbackUri ? fallbackUri : uri;
+  const onError = useCallback(() => {
+    if (shown === uri && fallbackUri && fallbackUri !== uri) setFailed(uri);
+  }, [shown, uri, fallbackUri]);
+  return <CachedImage {...props} uri={shown} onError={onError} />;
+};

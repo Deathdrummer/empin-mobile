@@ -11,6 +11,7 @@ import { AudioPlayer } from '../AudioPlayer';
 
 const toItems = (media) => (media || []).map((m) => ({
   uri: resolveMediaUri(m.path),
+  previewUri: m.preview ? resolveMediaUri(m.preview) : undefined,
   path: m.path,
   name: m.name,
   mimeType: m.mime_type,

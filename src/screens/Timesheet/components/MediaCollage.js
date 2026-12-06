@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Modal, Pressable, Dimensions, ActivityIndicator } from 'react-native';
-import { CachedImage, cachedFileUri } from '../../../components/ui/CachedImage';
+import { PreviewImage, cachedFileUri } from '../../../components/ui/CachedImage';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import ImageViewing from 'react-native-image-viewing';
@@ -68,8 +68,8 @@ const VideoPreview = ({ uri, style, showPlayIcon }) => {
   );
 };
 
-// Компонент отдельной картинки/видео
-const MediaItem = ({ uri, mimeType, onRemove, index, showControls = true, isLast = false, onPress }) => {
+// Компонент отдельной картинки/видео; previewUri — уменьшенная копия с сервера (оригинал — на весь экран)
+const MediaItem = ({ uri, previewUri, mimeType, onRemove, index, showControls = true, isLast = false, onPress }) => {
   const mediaIsVideo = isVideo({ uri, mimeType });
   return (
     <>
@@ -79,10 +79,19 @@ const MediaItem = ({ uri, mimeType, onRemove, index, showControls = true, isLast
         disabled={showControls}
         style={styles.mediaItemTouchable}
       >
-        {mediaIsVideo ? (
+        {mediaIsVideo && previewUri ? (
+          <View style={styles.mediaImage}>
+            <PreviewImage uri={previewUri} style={styles.mediaImage} />
+            {!showControls && (
+              <View style={styles.videoPlayIcon}>
+                <MaterialCommunityIcons name="play-circle" size={32} color="rgba(255, 255, 255, 0.9)" />
+              </View>
+            )}
+          </View>
+        ) : mediaIsVideo ? (
           <VideoPreview uri={uri} style={styles.mediaImage} showPlayIcon={!showControls} />
         ) : (
-          <CachedImage uri={uri} style={styles.mediaImage} />
+          <PreviewImage uri={previewUri ?? uri} fallbackUri={uri} style={styles.mediaImage} />
         )}
       </TouchableOpacity>
       {showControls && onRemove && (
@@ -231,6 +240,7 @@ export const MediaCollage = ({ mediaArray, onRemove, showControls = true }) => {
                 >
                   <MediaItem
                     uri={media.uri}
+                    previewUri={media.previewUri}
                     mimeType={media.mimeType}
                     onRemove={onRemove}
                     onPress={handleImagePress}

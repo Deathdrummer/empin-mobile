@@ -2,8 +2,8 @@ import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { formatDuration, formatFileSize } from '../../utils/chatFormat';
-import { mediaTileUri } from '../../utils/chatMedia';
-import { CachedImage } from '../ui/CachedImage';
+import { mediaTileFallbackUri, mediaTileUri } from '../../utils/chatMedia';
+import { PreviewImage } from '../ui/CachedImage';
 
 const GRID_WIDTH = 240;
 const GAP = 2;
@@ -29,6 +29,7 @@ export const MediaGrid = ({ items, onOpen, onLongPress, progress }) => {
         const width = wide ? GRID_WIDTH : tileSize;
         const height = single ? 200 : tileSize;
         const tileUri = mediaTileUri(item);
+        const fallbackUri = mediaTileFallbackUri(item);
 
         return (
           <Pressable
@@ -43,14 +44,14 @@ export const MediaGrid = ({ items, onOpen, onLongPress, progress }) => {
             {item.type === 'video' ? (
               <View style={[styles.videoTile, { width, height }]}>
                 {/* Кадр-превью, если отправитель его снял; иначе тёмная плитка */}
-                {tileUri ? <CachedImage uri={tileUri} style={StyleSheet.absoluteFill} /> : null}
+                {tileUri ? <PreviewImage uri={tileUri} fallbackUri={fallbackUri} style={StyleSheet.absoluteFill} /> : null}
                 <Ionicons name="play-circle" size={44} color="rgba(255,255,255,0.92)" />
                 {item.duration ? (
                   <Text style={styles.videoDuration}>{formatDuration(item.duration)}</Text>
                 ) : null}
               </View>
             ) : (
-              <CachedImage uri={tileUri} style={{ width, height }} />
+              <PreviewImage uri={tileUri} fallbackUri={fallbackUri} style={{ width, height }} />
             )}
             {progress ? (
               // Отправка: «Сжатие 45%» / «Отправка 70%» поверх плитки

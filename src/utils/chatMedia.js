@@ -56,7 +56,13 @@ export const keptMediaPaths = (original, kept) => {
  */
 export const mediaTileUri = (item) => {
   if (!item) return undefined;
-  return item.previewUri ?? (item.type === 'video' ? item.thumbnailUri : item.uri);
+  return item.previewUri ?? mediaTileFallbackUri(item);
+};
+
+/** Плитка без копии (или копия не загрузилась): кадр видео или само фото */
+export const mediaTileFallbackUri = (item) => {
+  if (!item) return undefined;
+  return item.type === 'video' ? item.thumbnailUri : item.uri;
 };
 
 /** Сохранить правку можно с текстом или хотя бы с одним оставленным вложением. */

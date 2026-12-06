@@ -818,6 +818,7 @@ export const ChatSection = ({
                 {!comment.deleted_at && comment.media && comment.media.length > 0 && (() => {
                   const mappedMedia = comment.media.map(m => ({
                     uri: resolveMediaUri(m.path),
+                    previewUri: m.preview ? resolveMediaUri(m.preview) : undefined,
                     path: m.path,
                     name: m.name,
                     mimeType: m.mime_type,

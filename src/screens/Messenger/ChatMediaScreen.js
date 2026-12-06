@@ -21,12 +21,12 @@ import { openDocument } from '../../services/openDocument';
 import { shareMediaItem } from '../../services/messageShare';
 import { useTheme } from '../../theme';
 import { normalizeMedia } from '../../components/chat/MessageBubble';
-import { CachedImage, cachedFileUri } from '../../components/ui/CachedImage';
+import { PreviewImage, cachedFileUri } from '../../components/ui/CachedImage';
 import { VideoViewer } from '../../components/chat/VideoViewer';
 import { ViewerHeader } from '../../components/chat/ViewerHeader';
 import { VoiceMessage } from '../../components/chat/VoiceMessage';
 import { formatDateSeparator, formatFileSize, formatMessageTime, formatMonthTitle } from '../../utils/chatFormat';
-import { mediaTileUri } from '../../utils/chatMedia';
+import { mediaTileFallbackUri, mediaTileUri } from '../../utils/chatMedia';
 import { linkHref } from '../../utils/richText';
 import { getUserFacingError } from '../../utils/userFacingError';
 
@@ -155,13 +155,13 @@ export default function ChatMediaScreen({ navigation, route }) {
         >
           {item.media.type === 'video' ? (
             <>
-              {mediaTileUri(item.media) ? <CachedImage uri={mediaTileUri(item.media)} style={{ width: tile, height: tile }} /> : null}
+              {mediaTileUri(item.media) ? <PreviewImage uri={mediaTileUri(item.media)} fallbackUri={mediaTileFallbackUri(item.media)} style={{ width: tile, height: tile }} /> : null}
               <View style={s.videoBadge}>
                 <Ionicons name="play" size={12} color="#FFFFFF" />
               </View>
             </>
           ) : (
-            <CachedImage uri={mediaTileUri(item.media)} style={{ width: tile, height: tile }} transition={0} />
+            <PreviewImage uri={mediaTileUri(item.media)} fallbackUri={mediaTileFallbackUri(item.media)} style={{ width: tile, height: tile }} transition={0} />
           )}
         </Pressable>
       ))}
