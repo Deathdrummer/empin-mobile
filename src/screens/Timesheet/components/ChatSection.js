@@ -563,7 +563,7 @@ export const ChatSection = ({
       setIsRecording(true);
       setRecordingDuration(0);
 
-      // Таймер: длительность на экране и громкость каждые 100 мс для «волны»
+      // Таймер: длительность на экране и громкость каждые 50 мс для «волны» (как в чатах и вебе)
       levelsRef.current = [];
       recordingTimerRef.current = setInterval(() => {
         const seconds = Math.floor((Date.now() - recordingStartedAtRef.current) / 1000);
@@ -573,7 +573,7 @@ export const ChatSection = ({
         } catch {
           levelsRef.current.push(0);
         }
-      }, 100);
+      }, 50);
 
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
     } catch (error) {

@@ -49,20 +49,22 @@ import { ReactionPeopleContext, useReactionPeople } from '../../components/chat/
 import { canChangeMessage, finishesEdit, removeInParts } from '../../utils/chatEdit';
 import { createLoadQueue } from '../../utils/loadQueue';
 import {
-  applyPinnedFlags, createdInWindow, isOwnRead, keptAroundPage, matchOwnMessage, mergeLatestArgs, newClientKey,
+  applyPinnedFlags, countsAsNew, createdInWindow, isOwnRead, keptAroundPage, matchOwnMessage, mergeLatestArgs, newClientKey,
   reactionAction, truncatedCreated, withoutPinned,
 } from '../../utils/chatSync';
 import { RESYNC_EVENT } from '../../services/pusherResync';
 import { useTheme, withAlpha } from '../../theme';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
+  badgeCount,
   formatDateSeparator,
   formatLastSeen,
   formatListTime,
   fullName,
   isSameDay,
-  mediaLabel,
   plural,
+  quoteFields,
+  quoteLabel,
   shortName,
 } from '../../utils/chatFormat';
 import { ChatAvatar } from '../../components/chat/ChatAvatar';
@@ -733,7 +735,7 @@ export default function ChatScreen({ navigation, route }) {
             }
             return;
           }
-          if (scrolledAwayRef.current && !mine) setNewWhileAway((count) => count + 1);
+          if (scrolledAwayRef.current && countsAsNew(data.message, mine)) setNewWhileAway((count) => count + 1);
         }
         const incoming = name === 'message.created' ? { ...data.message, _appear: true } : data.message;
         // Состояние реакций на сервере, пока летит мой запрос по этому сообщению (итог, если ответ не дойдёт)
@@ -896,7 +898,7 @@ export default function ChatScreen({ navigation, route }) {
       message: payload.text,
       media: files.length ? files.map(assetToMedia) : null,
       reply_to: replyTo
-        ? { id: replyTo.id, from: replyTo.from, message: replyTo.message, type: normalizeMedia(replyTo.media)[0]?.type ?? 'text' }
+        ? { id: replyTo.id, from: replyTo.from, message: replyTo.message, ...quoteFields(normalizeMedia(replyTo.media)) }
         : null,
       reactions: [],
       created_at: new Date().toISOString(),
@@ -1585,13 +1587,16 @@ export default function ChatScreen({ navigation, route }) {
     [readersMessage, info?.members, membersRead, membersJoined, me.staffId],
   );
 
+  // Ответ на голосовое — микрофон и «Голосовое сообщение (0:12)», как в цитате пузыря
+  const replyQuote = replyTo ? quoteLabel({ message: replyTo.message, ...quoteFields(normalizeMedia(replyTo.media)) }) : null;
   const composerContext = editing
     ? { type: 'edit', title: 'Редактирование', text: plainText(editing.message) }
     : replyTo
       ? {
         type: 'reply',
         title: `Ответ: ${isMine(replyTo) ? 'себе' : fullName(replyTo.from)}`,
-        text: plainText(replyTo.message) || mediaLabel(normalizeMedia(replyTo.media)[0]?.type) || (replyTo.type === 'poll' ? 'Опрос' : ''),
+        text: replyQuote.text || (replyTo.type === 'poll' ? 'Опрос' : ''),
+        voice: replyQuote.voice,
       }
       : null;
 
@@ -1721,7 +1726,7 @@ export default function ChatScreen({ navigation, route }) {
                 <Ionicons name="chevron-down" size={24} color={theme.textSecondary} />
                 {newWhileAway > 0 ? (
                   <View style={s.scrollDownBadge}>
-                    <Text style={s.scrollDownBadgeText}>{newWhileAway}</Text>
+                    <Text style={s.scrollDownBadgeText}>{badgeCount(newWhileAway)}</Text>
                   </View>
                 ) : null}
               </Pressable>

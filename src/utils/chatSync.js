@@ -52,16 +52,19 @@ export const matchOwnMessage = (messages, incoming, mine) => {
   return sending ? { skip: true } : null;
 };
 
+/** Новое сообщение идёт на счётчик кнопки «вниз»: чужое, не системное («создал группу»), как в вебе */
+export const countsAsNew = (message, mine) => !mine && message?.type !== 'system';
+
 /**
  * Новое сообщение (message.created), пока открыто окно старой истории: в окно оно не вставляется (была бы дыра),
  * чужое идёт на счётчик кнопки «вниз». Своё отправляемое с этого экрана (тот же client_key) заменяет копию — как
  * confirmOwn в вебе, иначе при потерянном ответе на отправку копия стала бы «не отправлено» рядом с доставленным.
  * - { count: true } — чужое: +1 к счётчику;
  * - { replace: localId } — своё отправляемое отсюда;
- * - null — своё с другого устройства: не вставлять и не считать.
+ * - null — своё с другого устройства или системное: не вставлять и не считать.
  */
 export const createdInWindow = (messages, incoming, mine) => {
-  if (!mine) return { count: true };
+  if (!mine) return countsAsNew(incoming, mine) ? { count: true } : null;
   const own = matchOwnMessage(messages, incoming, true);
   return own?.replace ? own : null;
 };

@@ -4,7 +4,7 @@
  * подпись «когда». Без React Native — проверяется тестами (npm test).
  */
 import { formatMessageTime } from './chatFormat.js';
-import { pseudoWaveform, resampleWaveform } from './waveform.js';
+import { WAVEFORM_BARS, pseudoWaveform, resampleWaveform } from './waveform.js';
 
 /** Скорости как в Telegram и вебе */
 export const SPEEDS = [1, 1.25, 1.5, 2];
@@ -76,10 +76,18 @@ export const barCountFor = (width) => {
   return Math.max(16, Math.min(VOICE_BARS, Math.floor((value + MIN_BAR_GAP) / (BAR_WIDTH + MIN_BAR_GAP))));
 };
 
-/** Полоски 0…1: «волна» записи (растянутая или сжатая до count) или условный рисунок старого голосового */
-export const voiceBars = (waveform, messageId, count = VOICE_BARS) => (waveform?.length
-  ? resampleWaveform(waveform, count)
-  : pseudoWaveform(messageId, count));
+/**
+ * Полоски 0…1 — всегда count на всю ширину, как в вебе (bubbleBars): полная запись (63 точки) сжимается до
+ * count; короткая хранит по точке на отсчёт громкости — её не растягиваем, а ставим по центру как есть, края —
+ * тишиной (как в Telegram). Без волны — условный рисунок старого голосового. Прогресс и перемотка — по всей волне.
+ */
+export const voiceBars = (waveform, messageId, count = VOICE_BARS) => {
+  if (!waveform?.length) return pseudoWaveform(messageId, count);
+  if (waveform.length >= WAVEFORM_BARS || waveform.length >= count) return resampleWaveform(waveform, count);
+  const sound = resampleWaveform(waveform, waveform.length);
+  const left = Math.floor((count - sound.length) / 2);
+  return [...Array(left).fill(0), ...sound, ...Array(count - left - sound.length).fill(0)];
+};
 
 /** Доля волны под пальцем 0…1 */
 export const seekShare = (x, width) => {

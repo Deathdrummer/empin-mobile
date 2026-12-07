@@ -6,7 +6,7 @@ import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeabl
 import Animated, { Easing, Keyframe, ReduceMotion, ZoomIn } from 'react-native-reanimated';
 import { SERVER_URL } from '../../services/api';
 import { avatarColor, withAlpha } from '../../theme';
-import { formatMessageTime, formatShortDay, fullName, mediaLabel, shortName } from '../../utils/chatFormat';
+import { formatMessageTime, formatShortDay, fullName, quoteLabel, shortName } from '../../utils/chatFormat';
 import { Avatar } from './Avatar';
 import { PollCard } from './PollCard';
 import { VoiceMessage, VoiceMessagePreview } from './VoiceMessage';
@@ -17,7 +17,7 @@ import { PinIcon } from './PinIcon';
 import { RichText } from './RichText';
 import { LinkPreviewCard } from './LinkPreviewCard';
 import { useLinkPreview } from '../../services/linkPreviews';
-import { firstLink, plainText } from '../../utils/richText';
+import { firstLink } from '../../utils/richText';
 import { HIGHLIGHT_ANIMATION_MS, HIGHLIGHT_HOLD_PERCENT, highlightAlpha, highlightFrame } from '../../utils/messageJump';
 
 const AVATAR_SLOT = 34;
@@ -87,6 +87,18 @@ const safeDecode = (value) => {
   } catch {
     return value;
   }
+};
+
+/** Текст цитаты ответа; голосовое — микрофон и «Голосовое сообщение (0:12)», как в вебе */
+const QuoteText = ({ quote, color }) => {
+  const label = quote.deleted ? { text: 'Сообщение удалено', voice: false } : quoteLabel(quote);
+  return (
+    <Text style={[styles.quoteText, { color }]} numberOfLines={2}>
+      {label.voice ? <Ionicons name="mic-outline" size={13} color={color} /> : null}
+      {label.voice ? ' ' : ''}
+      {label.text}
+    </Text>
+  );
 };
 
 export const normalizeMedia = (media) => {
@@ -311,9 +323,7 @@ const MessageBubbleComponent = ({
           <Text style={[styles.quoteName, { color: colors.accent }]} numberOfLines={1}>
             {fullName(message.reply_to.from)}
           </Text>
-          <Text style={[styles.quoteText, { color: colors.text }]} numberOfLines={2}>
-            {message.reply_to.deleted ? 'Сообщение удалено' : plainText(message.reply_to.message) || mediaLabel(message.reply_to.type)}
-          </Text>
+          <QuoteText quote={message.reply_to} color={colors.text} />
         </Pressable>
       ) : null}
 

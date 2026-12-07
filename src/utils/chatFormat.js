@@ -1,6 +1,8 @@
 /**
  * Форматирование для мессенджера: имена, время, даты, длительность, размер файла.
  */
+import { plainText } from './richText.js';
+
 const MONTHS_GENITIVE = [
   'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
   'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
@@ -108,6 +110,30 @@ export const mediaLabel = (type) => ({
   archive: 'Архив',
   file: 'Файл',
 }[type] || '');
+
+/**
+ * Подпись цитаты ответа, как в вебе: текст сообщения; голосовое без текста — микрофон (voice) и
+ * «Голосовое сообщение (0:12)» по reply_to.duration (секунды, бывают дробные — время как у плеера);
+ * прочие вложения — «Фото», «Видео»…
+ */
+export const quoteLabel = ({ message, type, duration } = {}) => {
+  const text = plainText(message || '');
+  if (text) return { text, voice: false };
+  if (type !== 'audio') return { text: mediaLabel(type), voice: false };
+  const seconds = Number(duration);
+  return { text: `Голосовое сообщение${seconds > 0 ? ` (${formatDuration(seconds)})` : ''}`, voice: true };
+};
+
+/** Тип и длительность цитаты по вложениям сообщения — для своего ответа, пока сервер его не вернул */
+export const quoteFields = (media) => {
+  const first = media?.[0];
+  if (!first) return { type: 'text' };
+  const seconds = Number(first.duration);
+  return first.type === 'audio' && seconds > 0 ? { type: 'audio', duration: seconds } : { type: first.type };
+};
+
+/** Число на значке: больше 99 — «99+» */
+export const badgeCount = (count) => (count > 99 ? '99+' : String(count));
 
 /** «Самсонов А.» — подпись автора в группе и в упоминании */
 export const shortName = (person) => {

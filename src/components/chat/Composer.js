@@ -37,7 +37,9 @@ const LOCK_DISTANCE = 70;
 // Короче — не отправляется и ничего не показывает (случайное касание микрофона)
 const MIN_VOICE_SECONDS = 1.2;
 const RECORDING_OPTIONS = { ...RecordingPresets.HIGH_QUALITY, isMeteringEnabled: true };
-const LEVEL_TICK_MS = 100;
+// Громкость для «волны» — каждые 50 мс, как в вебе: короткая запись (меньше ~3 с) — меньше 63 точек, её волна не
+// растягивается (VoiceMessage)
+const LEVEL_TICK_MS = 50;
 // Касание микрофона засчитывается и чуть левее кнопки (к полю ввода), корзины записи — правее значка
 const MIC_HIT_SLOP = { top: 10, bottom: 10, left: 12, right: 8 };
 const TRASH_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 14 };
@@ -259,8 +261,9 @@ export const Composer = ({
     setRecordSeconds(0);
     setRecording(true);
     timerRef.current = setInterval(() => {
-      setRecordSeconds((Date.now() - startedAtRef.current) / 1000);
-      // Громкость каждые 100 мс: столбики «волны» и ореол, который дышит в такт голосу
+      // На экране — целые секунды: перерисовка раз в секунду, а не на каждый отсчёт
+      setRecordSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
+      // Громкость: столбики «волны» и ореол, который дышит в такт голосу
       let current = 0;
       try {
         current = levelFromDb(recorder.getStatus()?.metering);
@@ -448,7 +451,11 @@ export const Composer = ({
           <Ionicons name={context.type === 'edit' ? 'create-outline' : 'arrow-undo'} size={20} color={theme.accent} />
           <View style={[s.contextBody, { borderLeftColor: theme.accent }]}>
             <Text style={s.contextTitle} numberOfLines={1}>{context.title}</Text>
-            <Text style={s.contextText} numberOfLines={1}>{context.text}</Text>
+            <Text style={s.contextText} numberOfLines={1}>
+              {context.voice ? <Ionicons name="mic-outline" size={14} color={theme.textSecondary} /> : null}
+              {context.voice ? ' ' : ''}
+              {context.text}
+            </Text>
           </View>
           <Pressable onPress={onCancelContext} hitSlop={10} accessibilityLabel="Отменить">
             <Ionicons name="close" size={22} color={theme.textSecondary} />
