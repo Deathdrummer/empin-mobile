@@ -791,7 +791,6 @@ export default function ChatsTab({ archive: archiveMode = false }) {
         visible={newChatVisible}
         onClose={() => setNewChatVisible(false)}
         onOpenChat={(person) => openChat({ chatType: 'direct', staffId: person.id, staffName: fullName(person) })}
-        onOpenSaved={openSaved}
         onGroupCreated={(group) => openChat({ chatType: 'group', chatId: group.chatId, title: group.title })}
         // Экран звонка — после закрытия окна (на iOS иначе он не появится, см. useAfterModalClose)
         onCall={(person) => closeNewChatThen(

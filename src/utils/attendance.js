@@ -65,6 +65,27 @@ export const markWindowOpen = (state, nowMs) => {
   return now >= minutesOf(state.window.from) && now < minutesOf(state.window.to);
 };
 
+/** Дата организации «сейчас» (ГГГГ-ММ-ДД) по смещению из серверного «сейчас»; пояс неизвестен — null */
+const orgDateKey = (serverNowIso, nowMs) => {
+  const offset = offsetMinutes(serverNowIso);
+  return offset === null ? null : new Date(nowMs + offset * 60000).toISOString().slice(0, 10);
+};
+
+/**
+ * Можно ли нажать «Подтвердить» (П-СМ-13а): сервер разрешил при загрузке карточки (can_confirm) или право есть
+ * (may_confirm), а по серверным часам уже наступило confirm_from дня задания — так кнопка включается и без связи.
+ * Без связи бригаду подтверждают по показанному составу: пустой так не подтверждается
+ */
+export const confirmAllowed = (part, block, serverNowIso, nowMs) => {
+  if (!part) return false;
+  if (part.can_confirm) return true;
+  const day = orgDateKey(serverNowIso, nowMs);
+  if (!part.may_confirm || !block?.date || !day) return false;
+  if (part.crew && !part.crew.some((person) => person.in_crew !== false)) return false;
+  if (block.date < day) return true;
+  return block.date === day && !!block.confirm_from && orgMinutes(serverNowIso, nowMs) >= minutesOf(block.confirm_from);
+};
+
 /** Подтверждение сегодняшнего выхода доступно с 10:00 */
 export const confirmOpen = (confirmFrom, serverNowIso, nowMs) => !confirmFrom || orgMinutes(serverNowIso, nowMs) >= minutesOf(confirmFrom);
 
@@ -127,14 +148,14 @@ export const checkedCrew = (block, unchecked) => (block?.brigade?.crew || [])
  * Тело подтверждения: отмеченные в составе (снять можно, добавить нельзя) и список, который был на экране, —
  * без связи сервер подтверждает именно его (П-СМ-13а)
  */
-export const confirmBody = (block, checkedIds, driverChecked) => {
+export const confirmBody = (block, checkedIds, driverChecked, can = { brigade: block?.brigade?.can_confirm, driver: block?.driver?.can_confirm }) => {
   // Отметить можно только видимый состав; тех, кого бригадир не заявил, подтверждающий видит, но не добавляет
-  const crew = block?.brigade?.can_confirm
+  const crew = can.brigade
     ? (block.brigade.crew || []).filter((person) => person.in_crew !== false).map((person) => person.id)
     : null;
   return {
     staff_ids: crew ? crew.filter((id) => checkedIds.includes(id)) : null,
     shown_staff_ids: crew,
-    driver: !!(block?.driver?.can_confirm && driverChecked),
+    driver: !!(can.driver && driverChecked),
   };
 };

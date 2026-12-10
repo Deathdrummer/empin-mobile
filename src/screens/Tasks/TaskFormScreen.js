@@ -22,19 +22,20 @@ import { checkPercent, percentText, readinessChanged, withFreshReadiness } from 
 
 /** Создание и изменение задания (п. 6.4) */
 export default function TaskFormScreen({ navigation, route }) {
-  const { task: original = null, date: initialDate } = route.params || {};
+  // Из календаря: исполнитель и объект уже выбраны в шторках, о чужом объекте предупредили (ИС-ЗД-01)
+  const { task: original = null, date: initialDate, executor = null, object = null, acknowledged: seen = [] } = route.params || {};
   const theme = useTheme();
   const s = styles(theme);
   const today = useToday();
   const [initialForm] = useState(() => formFromTask(original, initialDate || today));
-  const [form, setForm] = useState(initialForm);
+  const [form, setForm] = useState(() => (original ? initialForm : { ...initialForm, executor, object }));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [leaveAction, setLeaveAction] = useState(null);
   const [picker, setPicker] = useState(null);
   const [calendarVisible, setCalendarVisible] = useState(false);
   const [foreignObject, setForeignObject] = useState(null);
-  const [acknowledged, setAcknowledged] = useState([]);
+  const [acknowledged, setAcknowledged] = useState(seen);
   const [error, setError] = useState(null);
   // Подтверждение изменения задания с отчётом и готовность объектов при смене объекта (П-ЗД-27, П-ЗД-29, П-ФК-42)
   const [confirm, setConfirm] = useState(null);

@@ -162,7 +162,7 @@ export function StaffPicker({ visible, title, multiple = false, excludeIds = [],
 }
 
 /** Новый чат или новая группа: выбор сотрудника, для группы — участники и название */
-export default function NewChatModal({ visible, onClose, onOpenChat, onOpenSaved, onCall, onGroupCreated, onDismiss }) {
+export default function NewChatModal({ visible, onClose, onOpenChat, onCall, onGroupCreated, onDismiss }) {
   const theme = useTheme();
   const [step, setStep] = useState('chat');
   const [members, setMembers] = useState([]);
@@ -205,32 +205,18 @@ export default function NewChatModal({ visible, onClose, onOpenChat, onOpenSaved
               onClose={onClose}
               onPick={onOpenChat}
               onCall={onCall}
+              // «Избранное» — строкой в списке чатов, здесь его нет (как в вебе)
               header={(
-                <>
-                  <Pressable style={({ pressed }) => [s.row, s.newGroup, pressed && { backgroundColor: theme.surfacePressed }]} onPress={() => setStep('members')}>
-                    <View style={[s.newGroupIcon, { backgroundColor: theme.surfaceAlt }]}>
-                      <Ionicons name="people" size={22} color={theme.text} />
+                <Pressable style={({ pressed }) => [s.row, s.newGroup, pressed && { backgroundColor: theme.surfacePressed }]} onPress={() => setStep('members')}>
+                  <View style={[s.newGroupIcon, { backgroundColor: theme.surfaceAlt }]}>
+                    <Ionicons name="people" size={22} color={theme.text} />
+                  </View>
+                  <View style={s.rowBody}>
+                    <View style={s.rowText}>
+                      <Text style={s.name}>Новая группа</Text>
                     </View>
-                    <View style={s.rowBody}>
-                      <View style={s.rowText}>
-                        <Text style={s.name}>Новая группа</Text>
-                      </View>
-                    </View>
-                  </Pressable>
-                  {/* Чат с самим собой: заметки, пересланное на потом (как «Избранное» в Telegram) */}
-                  {onOpenSaved ? (
-                    <Pressable style={({ pressed }) => [s.row, s.newGroup, pressed && { backgroundColor: theme.surfacePressed }]} onPress={onOpenSaved}>
-                      <View style={[s.newGroupIcon, { backgroundColor: theme.surfaceAlt }]}>
-                        <Ionicons name="bookmark" size={20} color={theme.text} />
-                      </View>
-                      <View style={s.rowBody}>
-                        <View style={s.rowText}>
-                          <Text style={s.name}>Избранное</Text>
-                        </View>
-                      </View>
-                    </Pressable>
-                  ) : null}
-                </>
+                  </View>
+                </Pressable>
               )}
             />
           ) : null}

@@ -310,7 +310,9 @@ export default function ReportScreen({ navigation, route }) {
   const people = reportPeople(report);
   const objectNow = context.readiness ?? null;
   const prefilled = report?.object_percent?.prefilled ?? null;
-  const showNow = !!report && approving && objectNow !== prefilled;
+  // Согласующий — и создатель, согласующий свой отчёт: всё, что видит согласующий (П-ФК-18, П-ФК-35а)
+  const approverView = approving || !!buttons.approve;
+  const showNow = !!report && approverView && objectNow !== prefilled;
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
@@ -347,7 +349,7 @@ export default function ReportScreen({ navigation, route }) {
         </View>
 
         {/* Водитель не отметил выход — предупреждение согласующему (П-ФК-18) */}
-        {mode === 'approve' ? (context.warnings || []).map((warning) => (
+        {mode === 'approve' || buttons.approve ? (context.warnings || []).map((warning) => (
           <View key={warning.code} style={s.warning}>
             <Ionicons name="warning" size={18} color={theme.accentText} />
             <Text style={s.warningText}>{warning.message}</Text>
@@ -381,7 +383,8 @@ export default function ReportScreen({ navigation, route }) {
                     <Text style={s.quantity}>{formatQuantity(report?.status === 'approved' ? row.approved : row.declared, row.unit)}</Text>
                   )}
                 </View>
-                {approving && row.declared !== null && row.declared !== undefined ? <Text style={s.rowSub}>{`Заявлено: ${formatQuantity(row.declared, row.unit)}`}</Text> : null}
+                {/* Заявленное и согласованное — раздельно (П-ФК-26) */}
+                {(approving || report?.status === 'approved') && row.declared !== null && row.declared !== undefined ? <Text style={s.rowSub}>{`Заявлено: ${formatQuantity(row.declared, row.unit)}`}</Text> : null}
                 <Text style={s.rowSub}>{rowPlanText(row, check, report?.status === 'approved' && !editing ? row.approved : 0)}</Text>
                 {warning && editable ? <Text style={[s.rowSub, { color: check.blocked ? theme.danger : theme.accentText }]}>{warning}</Text> : null}
                 {row.edited_by ? <Text style={s.rowSub}>{`Изменено: ${shortName(row.edited_by.name)}, ${formatStamp(row.edited_at)}`}</Text> : null}

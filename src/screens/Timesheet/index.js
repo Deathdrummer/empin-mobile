@@ -16,7 +16,7 @@ import { flushTaskChat } from '../../services/taskChat';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
   addDays, canCreateOn, dayRange, daysBetween, filtersKey, formatDayShort, filtersToParams, filterTags, hasFilters, isOfflineError,
-  objectTitle, parseDateKey, showsApprovals, showsTurv, toDateKey, unseenWarnings,
+  hasRight, objectTitle, parseDateKey, RIGHT, showsApprovals, showsTurv, toDateKey,
 } from '../../utils/tasks';
 import { daysAround, failedDays, reloadAfterChange, savedOnFailure } from '../../utils/planCalendar';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
@@ -24,7 +24,8 @@ import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import { DayCard } from './components/DayCard';
 import { ShiftCard } from '../Tasks/ShiftCard';
 import { flushAttendance } from '../../services/attendance';
-import { flushReports, loadDueReports, useDueReports } from '../../services/reports';
+import { flushReports, loadDueReports, prefetchReportScreens, useDueReports } from '../../services/reports';
+import { reportPrefetchIds } from '../../utils/reports';
 import { NoticeCard } from '../Tasks/NoticeCard';
 import { ActiveFilterTags } from './components/ActiveFilterTags';
 import { CalendarModal } from './components/modals/CalendarModal';
@@ -72,6 +73,8 @@ function PlanScreenContent() {
   const [shiftRefresh, setShiftRefresh] = useState(0);
   const [calendarVisible, setCalendarVisible] = useState(false);
   const [calendarDates, setCalendarDates] = useState(null);
+  // Неподтверждённые выходы по датам за весь срок подтверждения (П-ЗД-44): значок на «Выбрать дату», даты в календаре
+  const [unconfirmed, setUnconfirmed] = useState(null);
   const [filterVisible, setFilterVisible] = useState(false);
   const [notificationsVisible, setNotificationsVisible] = useState(false);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -142,6 +145,16 @@ function PlanScreenContent() {
   const chatRef = useRef(chat);
   chatRef.current = chat;
 
+  const reloadUnconfirmed = useCallback(async () => {
+    try {
+      const data = await productionAPI.unconfirmedAttendance();
+      setUnconfirmed(Object.fromEntries((data.dates || []).map((item) => [item.date, item.count])));
+    } catch {
+      // Без связи — прежние; сервер без этого запроса — без значка
+    }
+  }, []);
+  const unconfirmedTotal = Object.values(unconfirmed || {}).reduce((sum, count) => sum + count, 0);
+
   const refresh = useCallback(async () => {
     setRefreshing(true);
     flushTaskChat();
@@ -151,10 +164,11 @@ function PlanScreenContent() {
     await Promise.all([
       load(around(current), { force: true }),
       refreshMe(),
+      reloadUnconfirmed(),
       expandedTask ? reload(expandedTask) : null,
     ]);
     setRefreshing(false);
-  }, [current, load, around]);
+  }, [current, load, around, reloadUnconfirmed]);
 
   const staffId = me?.staff?.id;
   const reloadNotifications = useCallback(async () => {
@@ -169,6 +183,18 @@ function PlanScreenContent() {
     flushTaskChat();
     flushReports();
   }, [reloadNotifications]);
+
+  useEffect(() => {
+    reloadUnconfirmed();
+  }, [reloadUnconfirmed]);
+
+  // Экран отчёта своих заданий дня — заранее, пока есть связь: вечером без связи отчёт создаётся (п. 9.1, правило 1)
+  const todayEntry = entries[today];
+  useEffect(() => {
+    if (!staffId || !hasRight(me, RIGHT.REPORT_SUBMIT) || !todayEntry?.items || todayEntry.offline || todayEntry.filtered) return;
+    const ids = reportPrefetchIds(todayEntry.items, me, dueReports);
+    if (ids.length) prefetchReportScreens(staffId, ids);
+  }, [todayEntry, dueReports, me, staffId]);
 
   // Телефон думал, что сегодня другой день (часы, часовой пояс): сервер поправил — открываем его «сегодня»
   useEffect(() => {
@@ -185,6 +211,7 @@ function PlanScreenContent() {
     load(around(current), { force: true });
     refreshMe();
     reloadNotifications();
+    reloadUnconfirmed();
     flushTaskChat();
     setShiftRefresh((value) => value + 1);
     if (chatRef.current.expandedTask) chatRef.current.reload(chatRef.current.expandedTask);
@@ -208,13 +235,15 @@ function PlanScreenContent() {
   useEffect(() => subscribeTasksChanged((dates) => {
     loadingRef.current.clear();
     load(reloadAfterChange(dates, current, PRELOAD_DAYS), { force: true });
-  }), [current, load]);
+    reloadUnconfirmed();
+  }), [current, load, reloadUnconfirmed]);
 
   // Доступ изменился в ERP (права, состав бригад) — заново и плашка «Выход на смену», и уведомления с «Нет отчёта»
   useEffect(() => subscribeAccessChanged(() => {
     setShiftRefresh((value) => value + 1);
     reloadNotifications();
-  }), [reloadNotifications]);
+    reloadUnconfirmed();
+  }), [reloadNotifications, reloadUnconfirmed]);
 
   // Встряхивание — обновить день, как в прежнем «Табеле»
   useEffect(() => {
@@ -304,28 +333,14 @@ function PlanScreenContent() {
     closeThen(() => setPicker(null), () => setPicker('object'));
   };
 
-  const createTask = async (object) => {
+  // Исполнитель и объект выбраны — форма «Новое задание»: текст, виды работ, техника (п. 6.4, ИС-ЗД-01)
+  const createTask = (object) => {
     const { date, executor } = adding || {};
     setForeignObject(null);
     setAdding(null);
     if (!date || !executor || !object) return;
-    try {
-      const body = { object_id: object.id, date };
-      if (executor.type === 'brigade') body.brigade_id = executor.brigade_id;
-      else body.executor_staff_id = executor.staff_id;
-      const data = await productionAPI.createTask(body);
-      emitTasksChanged([date]);
-      // О чужом объекте уже предупредили при выборе
-      const warnings = unseenWarnings(data.warnings, object.own ? [] : ['foreign_object']);
-      if (warnings.length) Toast.show({ type: 'info', text1: 'Задание поставлено', text2: warnings.join('. '), position: 'top' });
-    } catch (error) {
-      Toast.show({
-        type: 'error',
-        text1: 'Не удалось поставить задание',
-        text2: isOfflineError(error) ? 'Нет связи' : getUserFacingError(error, 'Попробуйте ещё раз.'),
-        position: 'top',
-      });
-    }
+    // О чужом объекте уже предупредили при выборе
+    navigation.navigate('TaskForm', { date, executor, object, acknowledged: object.own ? [] : ['foreign_object'] });
   };
 
   // Чужой объект или без ответственного — предупреждение с возможностью продолжить (П-ЗД-08, ИС-ЗД-03)
@@ -493,8 +508,18 @@ function PlanScreenContent() {
                 <Ionicons name="grid-outline" size={20} color={theme.text} />
               </TouchableOpacity>
             ) : null}
-            <TouchableOpacity style={s.actionButton} onPress={openCalendar} hitSlop={6} accessibilityLabel="Выбрать дату">
+            <TouchableOpacity
+              style={s.actionButton}
+              onPress={openCalendar}
+              hitSlop={6}
+              accessibilityLabel={unconfirmedTotal ? `Выбрать дату, неподтверждённых выходов: ${unconfirmedTotal}` : 'Выбрать дату'}
+            >
               <Ionicons name="calendar-outline" size={22} color={theme.text} />
+              {unconfirmedTotal ? (
+                <View style={[s.badge, s.badgeDanger]}>
+                  <Text style={s.badgeText}>{unconfirmedTotal > 99 ? '99+' : unconfirmedTotal}</Text>
+                </View>
+              ) : null}
             </TouchableOpacity>
             <TouchableOpacity
               style={[s.actionButton, filtered && { backgroundColor: theme.accentSoft }]}
@@ -537,6 +562,7 @@ function PlanScreenContent() {
           visible={calendarVisible}
           selectedDate={parseDateKey(current)}
           availableDates={calendarDates}
+          unconfirmedDates={unconfirmed}
           hasActiveFilters={filtered && !!calendarDates}
           onClose={() => setCalendarVisible(false)}
           onDateSelect={(date) => { setCalendarVisible(false); goTo(toDateKey(date)); }}
@@ -659,6 +685,7 @@ const makeStyles = (theme) => StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: theme.accent,
   },
+  badgeDanger: { backgroundColor: theme.danger },
   badgeText: { color: theme.onAccent, fontSize: 11, fontWeight: '700' },
   list: {
     flex: 1,

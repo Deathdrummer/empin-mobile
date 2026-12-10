@@ -105,8 +105,11 @@ export const ContractCard = ({ task, chat, onOpenTask, onEditTask, onCopyTask, o
             <View style={styles.col1}>
               <Text style={styles.contractNumber}>{object.number || '—'}</Text>
               {count > 0 && <CommentsIcon count={count} />}
+              {/* Нажатие на значок — сразу в задание, к блоку «Выход» (п. 7.4) */}
               {task.attendance_unconfirmed ? (
-                <Ionicons name="people-circle" size={20} color={theme.danger} accessibilityLabel="Выход не подтверждён" />
+                <Pressable onPress={() => onOpenTask(task)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Выход не подтверждён">
+                  <Ionicons name="people-circle" size={20} color={theme.danger} />
+                </Pressable>
               ) : null}
             </View>
             <View style={styles.col2}>

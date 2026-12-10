@@ -302,6 +302,7 @@ export default function TaskScreen({ navigation, route }) {
           block={attendance}
           taskId={task.id}
           staffId={me?.staff?.id}
+          serverNowIso={me?.time?.now}
           onChanged={(block) => { setAttendance(block); emitTasksChanged([task.date]); }}
         />
 

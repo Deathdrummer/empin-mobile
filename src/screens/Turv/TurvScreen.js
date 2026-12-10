@@ -115,14 +115,24 @@ export default function TurvScreen({ navigation }) {
     }
   };
 
+  // Список — все работающие сотрудники ERP, и без учётной записи; сервер без этого запроса — сотрудники с учётной записью
+  const loadCandidates = async () => {
+    try {
+      return (await turvAPI.candidates()).staff || [];
+    } catch (error) {
+      if (error?.response?.status !== 404) throw error;
+      return (await productionAPI.executors()).staff || [];
+    }
+  };
+
   const startAdd = async (section) => {
     setAdding(section);
-    if (!staff) {
-      try {
-        setStaff((await productionAPI.executors()).staff || []);
-      } catch {
-        setStaff([]);
-      }
+    if (staff) return;
+    try {
+      setStaff(await loadCandidates());
+    } catch (error) {
+      setAdding(null);
+      Toast.show({ type: 'error', text1: 'Не удалось загрузить сотрудников', text2: isOfflineError(error) ? 'Нет связи' : getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
     }
   };
 
@@ -297,7 +307,7 @@ export default function TurvScreen({ navigation }) {
       <PickerSheet
         visible={!!adding}
         title="Добавить сотрудника"
-        sections={[{ key: 'staff', title: null, data: (staff || []).map((p) => ({ key: p.id, title: p.name })) }]}
+        sections={[{ key: 'staff', title: null, data: (staff || []).map((p) => ({ key: p.id, title: p.name, subtitle: p.position || null })) }]}
         loading={!!adding && !staff}
         searchPlaceholder="Фамилия или имя"
         emptyText="Нет сотрудников"

@@ -2,7 +2,7 @@
  * Логика отчёта по заданию (ТЗ, раздел 8) без React: статусы, позиции, превышение проекта и работы вне плана по
  * правам 11–14, какие кнопки показать, тело запроса
  */
-import { formatQuantity, formatReadiness, shortName } from './tasks.js';
+import { formatQuantity, formatReadiness, formatStamp, shortName } from './tasks.js';
 
 export const REPORT_STATUS = {
   draft: 'Черновик',
@@ -278,6 +278,20 @@ export const describeReportEntry = (entry) => {
   return { title, actor: entry?.actor?.name ? shortName(entry.actor.name) : 'Система', details };
 };
 
+/**
+ * Для каких заданий заранее сохранить экран отчёта, пока есть связь (п. 9.1, правило 1; раздел 12, п. 19): свои задания
+ * дня — исполнитель (своя бригада или лично) или создатель — без согласованного отчёта, и «Нет отчёта»
+ */
+export const reportPrefetchIds = (tasks, me, due = []) => {
+  const staffId = Number(me?.staff?.id);
+  const brigades = new Set((me?.brigades || []).map((brigade) => Number(brigade.id)));
+  const own = (task) => Number(task.creator?.id) === staffId || (task.executor?.type === 'brigade'
+    ? brigades.has(Number(task.executor.brigade_id))
+    : Number(task.executor?.staff_id) === staffId);
+  const today = (tasks || []).filter((task) => own(task) && task.report?.status !== 'approved');
+  return [...new Set([...(due || []), ...today].map((task) => Number(task.id)).filter(Boolean))];
+};
+
 /** Запись истории выполнения объекта (П-ФК-34) */
 export const describeObjectEntry = (entry) => {
   if (entry.type === 'readiness') {
@@ -288,11 +302,14 @@ export const describeObjectEntry = (entry) => {
       actor: entry.by?.name ? (entry.by.id ? shortName(entry.by.name) : entry.by.name) : '',
     };
   }
+  // Заявленное и согласованное — раздельно (П-ФК-26); правка согласованного отчёта — с автором и временем
+  const declared = (item) => (item.declared === null || item.declared === undefined ? '' : ` · заявлено ${formatQuantity(item.declared, item.unit)}`);
   return {
     title: 'Согласованный отчёт',
-    details: (entry.items || []).map((item) => `${item.name}: ${formatQuantity(item.approved, item.unit)}${item.edited ? ' · изменено' : ''}`),
+    details: (entry.items || []).map((item) => `${item.name}: ${formatQuantity(item.approved, item.unit)}${declared(item)}${item.edited ? ' · изменено' : ''}`),
     actor: [entry.submitted_by && `Заявил: ${shortName(entry.submitted_by.name)}`, entry.decided_by && `Согласовал: ${shortName(entry.decided_by.name)}`]
       .filter(Boolean).join(' · '),
+    edited: entry.edited_by ? [`Изменено: ${shortName(entry.edited_by.name)}`, formatStamp(entry.edited_at)].filter(Boolean).join(', ') : null,
   };
 };
 

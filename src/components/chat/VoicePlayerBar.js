@@ -10,6 +10,7 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { getMediaSpeed, setMediaSpeed, useMediaSpeed } from '../../services/mediaSpeeds';
 import { navigationRef } from '../../services/navigationRef';
 import {
+  canStepVoice,
   getVoiceState,
   seekVoice,
   stepVoice,
@@ -48,8 +49,16 @@ const openVoiceMessage = (track) => {
   navigationRef.dispatch({ ...CommonActions.setParams(focus), source: routes[index].key });
 };
 
-const IconButton = ({ icon, size = 20, color, onPress, label }) => (
-  <Pressable onPress={onPress} hitSlop={4} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={label}>
+const IconButton = ({ icon, size = 20, color, onPress, label, disabled = false }) => (
+  <Pressable
+    onPress={onPress}
+    disabled={disabled}
+    hitSlop={4}
+    style={[styles.iconButton, disabled && styles.disabled]}
+    accessibilityRole="button"
+    accessibilityLabel={label}
+    accessibilityState={{ disabled }}
+  >
     <Ionicons name={icon} size={size} color={color} />
   </Pressable>
 );
@@ -123,7 +132,15 @@ export const VoicePlayerBar = ({ variant = 'glass', onOpen }) => {
   const content = (
     <>
       <View style={s.row}>
-        <IconButton icon="play-skip-back" size={18} color={theme.textSecondary} onPress={() => stepVoice(-1)} label="Предыдущее голосовое" />
+        {/* Без соседнего голосового ⏮/⏭ неактивны (как в вебе) */}
+        <IconButton
+          icon="play-skip-back"
+          size={18}
+          color={theme.textSecondary}
+          onPress={() => stepVoice(-1)}
+          disabled={!canStepVoice(-1)}
+          label="Предыдущее голосовое"
+        />
         <IconButton
           icon={playing ? 'pause' : 'play'}
           size={22}
@@ -131,7 +148,14 @@ export const VoicePlayerBar = ({ variant = 'glass', onOpen }) => {
           onPress={() => toggleVoice(getVoiceState().track)}
           label={playing ? 'Пауза' : 'Воспроизвести'}
         />
-        <IconButton icon="play-skip-forward" size={18} color={theme.textSecondary} onPress={() => stepVoice(1)} label="Следующее голосовое" />
+        <IconButton
+          icon="play-skip-forward"
+          size={18}
+          color={theme.textSecondary}
+          onPress={() => stepVoice(1)}
+          disabled={!canStepVoice(1)}
+          label="Следующее голосовое"
+        />
         <Pressable onPress={open} style={s.caption} accessibilityRole="button" accessibilityLabel={`${track.author} ${whenLabel(track.createdAt)}`}>
           <Text style={s.captionText} numberOfLines={1}>
             <Text style={s.author}>{track.author}</Text>
@@ -230,6 +254,8 @@ export const VoicePlayerOverlay = () => {
 
 const styles = StyleSheet.create({
   iconButton: { width: 34, height: 40, alignItems: 'center', justifyContent: 'center' },
+  // Как неактивная кнопка диалога (Dialog)
+  disabled: { opacity: 0.4 },
   progressArea: { height: 8, justifyContent: 'center', paddingHorizontal: 14 },
   progressTrack: { height: 2, borderRadius: 1, overflow: 'hidden' },
   progressFill: { height: 2 },

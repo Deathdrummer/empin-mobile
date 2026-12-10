@@ -55,7 +55,8 @@ export const ShiftCard = ({ staffId, refreshKey = 0 }) => {
   const open = markWindowOpen(state, serverNow().getTime());
   const choices = useMemo(() => markChoices(state), [state]);
 
-  if (!state?.eligible || state.staffId !== staffId) return null;
+  // Право «Заявлять состав» без бригады — плашка с одной кнопкой и предупреждением при нажатии (п. 7.2; инт. 8.2)
+  if (!(state?.eligible || state?.can_declare) || state.staffId !== staffId) return null;
 
   const sendMark = async (choice) => {
     setChoosing(false);
@@ -122,9 +123,9 @@ export const ShiftCard = ({ staffId, refreshKey = 0 }) => {
               <Text style={s.text}>{`Вы отметились${markTitle(mark) ? ` · ${markTitle(mark)}` : ''}`}</Text>
               {mark.pending || state.offline ? <Ionicons name="cloud-offline-outline" size={14} color={theme.textSecondary} /> : null}
             </View>
-          ) : (
+          ) : state.eligible ? (
             <Text style={s.text}>{`${state.window.from}–${state.window.to}`}</Text>
-          )}
+          ) : null}
           {brigade && brigade.crew?.length ? <Text style={s.text}>{`Состав: ${crewText(brigade.crew)}`}</Text> : null}
           {brigade?.confirmed ? (
             <Text style={s.meta}>{`Подтверждено: ${shortName(brigade.confirmed.by?.name)}`}</Text>
@@ -133,9 +134,9 @@ export const ShiftCard = ({ staffId, refreshKey = 0 }) => {
           ) : null}
         </View>
       </View>
-      {!mark || state.can_declare ? (
+      {(!mark && state.eligible) || state.can_declare ? (
         <View style={s.buttons}>
-          {!mark ? (
+          {!mark && state.eligible ? (
             <DialogButton title="Выйти на смену" variant="primary" onPress={pressMark} disabled={!open} loading={busy === 'mark'} />
           ) : null}
           {state.can_declare ? (

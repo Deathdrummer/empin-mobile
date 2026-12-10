@@ -30,7 +30,8 @@ export const reportsAPI = {
     return (await api.post(`/production/tasks/${taskId}/report/photos`, form, { timeout: 120000, headers: { 'Content-Type': 'multipart/form-data' } })).data;
   },
   readiness: async (taskId, body) => (await api.post(`/production/tasks/${taskId}/readiness`, body, WRITE)).data,
-  objectHistory: async (taskId) => (await api.get(`/production/tasks/${taskId}/object-history`, READ)).data,
+  // Постранично: limit и before — next_before прошлой страницы (П-ФК-34)
+  objectHistory: async (taskId, params = {}) => (await api.get(`/production/tasks/${taskId}/object-history`, { ...READ, params })).data,
   pending: async () => (await api.get('/production/reports/pending', READ)).data,
   due: async () => (await api.get('/production/reports/due', READ)).data,
   workTypes: async () => (await api.get('/production/work-types', READ)).data,
@@ -88,6 +89,49 @@ export const saveReportScreen = async (staffId, taskId, data) => {
   await loadScreens();
   screens[`${staffId}:${taskId}`] = { data, savedAt: Date.now() };
   persistScreens();
+};
+
+// ---- Заранее, при связи: экран отчёта своих заданий дня и справочник (п. 9.1, правило 1; раздел 12, п. 19) ----
+
+const PREFETCH_MAX = 10;
+const PREFETCH_FRESH_MS = 6 * 3600000;
+let prefetching = false;
+let catalogAt = 0;
+
+/**
+ * Вечером без связи отчёт по заданию дня создаётся, даже если днём его не открывали. За раз — не больше 10 экранов,
+ * по одному; сохранённые за последние 6 часов не перечитываются; нет связи — стоп до следующего раза
+ */
+export const prefetchReportScreens = async (staffId, taskIds) => {
+  if (!staffId || prefetching) return;
+  prefetching = true;
+  try {
+    if (Date.now() - catalogAt > PREFETCH_FRESH_MS) {
+      catalogAt = Date.now();
+      await loadWorkTypes();
+    }
+    await loadScreens();
+    const started = Date.now();
+    const wanted = taskIds
+      .filter((taskId) => started - (screens[`${staffId}:${taskId}`]?.savedAt || 0) > PREFETCH_FRESH_MS)
+      .slice(0, PREFETCH_MAX);
+    let changed = false;
+    for (const taskId of wanted) {
+      try {
+        const data = await reportsAPI.show(taskId);
+        const key = `${staffId}:${taskId}`;
+        // Экран отчёта открыли, пока шёл запрос, — у него свежее
+        if ((screens[key]?.savedAt || 0) >= started) continue;
+        screens[key] = { data, savedAt: Date.now() };
+        changed = true;
+      } catch (error) {
+        if (isOfflineError(error)) break;
+      }
+    }
+    if (changed) persistScreens();
+  } finally {
+    prefetching = false;
+  }
 };
 
 // ---- Очередь отправки: изменения отчёта и фото, по порядку ----

@@ -102,6 +102,11 @@ const GROUP_WINDOW_MS = 5 * 60 * 1000;
 const HIDE_BATCH = 100;
 // Пролистано вверх больше — показываем кнопку «вниз» и не отмечаем всё прочитанным
 const SCROLLED_AWAY_OFFSET = 320;
+// Лента перевёрнута: новые сообщения встают в начало данных (индекс 0, низ экрана). Пока пролистано вверх или
+// открыто окно истории, первое видимое сообщение остаётся на месте — новые снизу не сдвигают читаемое.
+// Только Android: на iOS (RN 0.81, Fabric) при включении свойства поправка считается от ячейки, запомненной при прошлом
+// выключении, и лента прыгает на высоту пришедших за это время сообщений
+const MVCP = Platform.OS === 'android' ? { minIndexForVisible: 0 } : undefined;
 // Больше стольких непрочитанных — чат открывается на первом из них, а не внизу
 const UNREAD_OPEN_AT_DIVIDER = 6;
 // Отступ от последнего сообщения до панели ввода
@@ -1665,6 +1670,8 @@ export default function ChatScreen({ navigation, route }) {
                 keyboardDismissMode="interactive"
                 onEndReached={loadOlder}
                 onEndReachedThreshold={0.4}
+                // Внизу лента по-прежнему сама показывает новые сообщения
+                maintainVisibleContentPosition={showScrollDown || hasMoreNewer ? MVCP : undefined}
                 onScroll={(event) => {
                   const offset = event.nativeEvent.contentOffset.y;
                   scrollOffsetRef.current = offset;

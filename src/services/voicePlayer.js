@@ -7,7 +7,7 @@ import { prepareMediaPlayback, setVoicePlayingCheck } from './chatSounds';
 import { getMediaSpeed, subscribeMediaSpeeds } from './mediaSpeeds';
 import { subscribeMessengerEvents } from './messengerStore';
 import {
-  canReleaseAudioSession, isRemovedTrack, pendingSeekReady, removedMessageIds, seekNow, stepAction, tracksOf,
+  canReleaseAudioSession, isRemovedTrack, neighbour, pendingSeekReady, removedMessageIds, seekNow, stepAction, tracksOf,
 } from '../utils/voicePlayback';
 
 /**
@@ -190,12 +190,24 @@ const pausePlayer = () => {
   set({ playing: false });
 };
 
-/** Голосовые этого чата по порядку ленты — для ⏮/⏭ и автоследующего (обновляется с лентой) */
-export const setVoicePlaylist = (chatId, list) => {
-  if (chatId) playlists.set(Number(chatId), list);
+const playlistOf = (track) => playlists.get(Number(track?.chatId)) ?? [];
+
+/** Есть ли куда шагнуть от играющего (как canStep веба): ⏮/⏭ без соседнего голосового неактивны */
+export const canStepVoice = (dir) => {
+  const { track } = state;
+  return Boolean(track && neighbour(playlistOf(track), track.key, dir));
 };
 
-const playlistOf = (track) => playlists.get(Number(track?.chatId)) ?? [];
+const stepFlags = () => `${canStepVoice(-1)}:${canStepVoice(1)}`;
+
+/** Голосовые этого чата по порядку ленты — для ⏮/⏭ и автоследующего (обновляется с лентой) */
+export const setVoicePlaylist = (chatId, list) => {
+  if (!chatId) return;
+  const before = stepFlags();
+  playlists.set(Number(chatId), list);
+  // Пришло или удалилось соседнее голосовое — полоска пересчитает, активны ли ⏮/⏭
+  if (stepFlags() !== before) set({});
+};
 
 /** Включить голосовое; from — с какой секунды (касание по волне не играющего голосового) */
 export const playVoice = async (track, from) => {
@@ -354,12 +366,14 @@ export const stopVoiceOf = (messageIds, chatId = null) => {
   const ids = new Set((messageIds || []).map(Number));
   if (!ids.size) return;
   const gone = (track) => isRemovedTrack(track, chatId, ids);
+  const before = stepFlags();
   playlists.forEach((list, key) => {
     if ((chatId == null || Number(key) === Number(chatId)) && list.some(gone)) {
       playlists.set(key, list.filter((track) => !gone(track)));
     }
   });
   if (state.track && gone(state.track)) stopVoice();
+  else if (stepFlags() !== before) set({});
 };
 
 /**

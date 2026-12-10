@@ -25,6 +25,8 @@ export const productionAPI = {
   me: async () => (await api.get('/production/me', READ)).data,
   tasks: async (params) => (await api.get('/production/tasks', { ...READ, params })).data,
   taskDates: async (params) => (await api.get('/production/tasks/dates', { ...READ, params })).data,
+  // Даты с неподтверждёнными выходами за весь срок подтверждения (П-ЗД-44)
+  unconfirmedAttendance: async () => (await api.get('/production/attendance/unconfirmed', READ)).data,
   filterOptions: async () => (await api.get('/production/tasks/filters', READ)).data,
   task: async (id) => (await api.get(`/production/tasks/${id}`, READ)).data,
   createTask: (body) => once(JSON.stringify(['create', body]), async (uuid) => (await api.post('/production/tasks', { ...body, client_uuid: uuid }, WRITE)).data),

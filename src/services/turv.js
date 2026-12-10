@@ -14,6 +14,8 @@ export const turvAPI = {
   month: async (month) => (await api.get('/production/turv', { ...READ, params: { month } })).data,
   cell: async (body) => (await api.post('/production/turv/cell', body, WRITE)).data,
   order: async (body) => (await api.put('/production/turv/order', body, WRITE)).data,
+  // Кого добавить строкой: любой работающий сотрудник ERP, и без учётной записи (п. 7.2, ИС-СМ-08)
+  candidates: async () => (await api.get('/production/turv/candidates', READ)).data,
 };
 
 const MIME = {

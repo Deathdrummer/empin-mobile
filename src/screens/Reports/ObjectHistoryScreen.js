@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -9,9 +9,11 @@ import { reportsAPI } from '../../services/reports';
 import { describeObjectEntry } from '../../utils/reports';
 import { executorTitle, formatDayShort, formatStamp } from '../../utils/tasks';
 
+const PAGE = 50;
+
 /**
  * История выполнения объекта из шкалы готовности в карточке задания (П-ФК-34): изменения процента с источником и
- * согласованные отчёты по видимым заданиям
+ * согласованные отчёты по видимым заданиям; подгружается страницами при прокрутке
  */
 export default function ObjectHistoryScreen({ navigation, route }) {
   const { task } = route.params || {};
@@ -20,15 +22,39 @@ export default function ObjectHistoryScreen({ navigation, route }) {
   const today = useToday();
   const [items, setItems] = useState(null);
   const [state, setState] = useState('loading');
+  const [next, setNext] = useState(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Первая страница перечитана — запоздавшая следующая к ней не добавляется
+  const generation = useRef(0);
 
   const load = useCallback(async () => {
+    const current = ++generation.current;
     try {
-      setItems((await reportsAPI.objectHistory(task.id)).items || []);
+      const data = await reportsAPI.objectHistory(task.id, { limit: PAGE });
+      if (current !== generation.current) return;
+      setItems(data.items || []);
+      setNext(data.next_before ?? null);
       setState('ready');
     } catch {
-      setState('offline');
+      if (current === generation.current) setState('offline');
     }
   }, [task?.id]);
+
+  const loadMore = async () => {
+    if (!next || loadingMore) return;
+    const current = generation.current;
+    setLoadingMore(true);
+    try {
+      const data = await reportsAPI.objectHistory(task.id, { limit: PAGE, before: next });
+      if (current !== generation.current) return;
+      setItems((list) => [...(list || []), ...(data.items || [])]);
+      setNext(data.next_before ?? null);
+    } catch {
+      // Нет связи — следующая попытка при прокрутке
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
@@ -58,9 +84,12 @@ export default function ObjectHistoryScreen({ navigation, route }) {
       ) : (
         <FlatList
           data={items}
-          keyExtractor={(item, index) => `${item.type}-${item.task_id || ''}-${item.at}-${index}`}
+          keyExtractor={(item, index) => (item.type === 'report' ? `report-${item.task_id}` : `readiness-${item.id ?? `${item.at}-${index}`}`)}
           contentContainerStyle={s.list}
           ListEmptyComponent={<Text style={s.stubText}>Нет изменений</Text>}
+          onEndReached={loadMore}
+          onEndReachedThreshold={0.5}
+          ListFooterComponent={loadingMore ? <ActivityIndicator color={theme.accent} /> : null}
           renderItem={({ item }) => {
             const entry = describeObjectEntry(item);
             return (
@@ -69,6 +98,7 @@ export default function ObjectHistoryScreen({ navigation, route }) {
                 {item.type === 'report' ? <Text style={s.sub}>{`${formatDayShort(item.date, today)} · ${executorTitle(item.executor)}`}</Text> : null}
                 {entry.details.map((line) => <Text key={line} style={s.detail}>{line}</Text>)}
                 <Text style={s.sub}>{[entry.actor, formatStamp(item.at)].filter(Boolean).join(', ')}</Text>
+                {entry.edited ? <Text style={s.sub}>{entry.edited}</Text> : null}
               </View>
             );
           }}

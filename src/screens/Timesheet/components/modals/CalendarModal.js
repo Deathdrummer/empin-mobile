@@ -18,7 +18,7 @@ LocaleConfig.locales['ru'] = {
 };
 LocaleConfig.defaultLocale = 'ru';
 
-export const CalendarModal = ({ visible, selectedDate, availableDates, hasActiveFilters, onClose, onDateSelect }) => {
+export const CalendarModal = ({ visible, selectedDate, availableDates, unconfirmedDates, hasActiveFilters, onClose, onDateSelect }) => {
   const theme = useTheme();
   const styles = useThemedStyles(makeStyles);
   const [pickerVisible, setPickerVisible] = useState(false);
@@ -101,11 +101,18 @@ export const CalendarModal = ({ visible, selectedDate, availableDates, hasActive
       }
     }
 
+    // Даты с неподтверждёнными выходами (П-ЗД-44)
+    Object.keys(unconfirmedDates || {}).forEach((date) => {
+      if (date === selectedDateString) return;
+      marked[date] = { ...marked[date], customStyles: { text: { color: theme.danger, fontWeight: '700' } } };
+    });
+
     // Отмечаем сегодняшнюю дату
     if (today) {
       marked[today] = {
         ...marked[today],
         customStyles: {
+          ...marked[today]?.customStyles,
           container: {
             borderColor: theme.accent,
             borderWidth: 1.5,
@@ -124,7 +131,7 @@ export const CalendarModal = ({ visible, selectedDate, availableDates, hasActive
     }
 
     return marked;
-  }, [selectedDateString, today, hasActiveFilters, availableDates, currentCalendarDate, theme]);
+  }, [selectedDateString, today, hasActiveFilters, availableDates, unconfirmedDates, currentCalendarDate, theme]);
 
   const handleDayPress = (day) => {
     // day.timestamp - это Unix timestamp в миллисекундах
