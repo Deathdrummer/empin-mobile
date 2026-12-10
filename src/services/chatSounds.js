@@ -14,11 +14,13 @@ const MESSAGE_SENT_VOLUME = 0.2;
 
 let enabled = true;
 let sentPlayer = null;
-// Играет ли сейчас голосовое (общий плеер сообщает сам — без взаимного импорта)
-let isVoicePlaying = () => false;
+// Играет ли сейчас голосовое (общий плеер сообщает сам — без взаимного импорта). Свойство объекта, а не
+// переменная с функцией: в сборке Android чтение только в ветке iOS выпадает, и Metro удаляет такую переменную
+// вместе с объявлением, оставляя присваивание (ReferenceError при запуске)
+const voice = { isPlaying: () => false };
 
 export const setVoicePlayingCheck = (check) => {
-  isVoicePlaying = check;
+  voice.isPlaying = check;
 };
 
 const ensurePlayer = () => {
@@ -56,7 +58,7 @@ export const playMessageSent = async () => {
     // iOS: «тихий» режим (ambient) — переключатель звука на корпусе глушит звук отправки,
     // а музыка из других приложений не останавливается. Пока играет голосовое, режим не трогаем:
     // при выключенном звуке iPhone оно замолчало бы посреди воспроизведения
-    if (Platform.OS === 'ios' && !isVoicePlaying()) {
+    if (Platform.OS === 'ios' && !voice.isPlaying()) {
       await setAudioModeAsync({ playsInSilentMode: false, allowsRecording: false, interruptionMode: 'mixWithOthers' });
     }
     const player = ensurePlayer();
