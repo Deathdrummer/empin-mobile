@@ -1,0 +1,201 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BADGE_FROM, brigadeStatus, confirmAllowed, confirmBody, confirmButton, confirmOpen, crewText, crewWindowOpen, dayState,
+  driverStatus, markChoices, markedBrigade, markTitle, markWindowOpen, orgMinutes, outboxDay, outboxRejectedTitle, pendingConfirm,
+  personMarks, untilOrgTime,
+} from './attendance.js';
+
+// Сервер в Москве (+03:00); телефон может быть в любом поясе — считаем по смещению из серверного «сейчас»
+const SERVER_NOW = '2026-11-19T07:00:00+03:00';
+const at = (hhmm) => Date.parse(`2026-11-19T${hhmm}:00+03:00`);
+
+test('время организации — по смещению сервера, а не по поясу телефона', () => {
+  assert.equal(orgMinutes(SERVER_NOW, at('05:00')), 300);
+  assert.equal(orgMinutes(SERVER_NOW, at('23:59')), 1439);
+  assert.equal(orgMinutes('2026-11-19T07:00:00-05:00', Date.parse('2026-11-19T12:00:00Z')), 7 * 60);
+});
+
+test('окно отметки 05:00–10:00: 10:00 уже нельзя (ИС-СМ-01)', () => {
+  const state = { now: SERVER_NOW, window: { from: '05:00', to: '10:00' } };
+  assert.equal(markWindowOpen(state, at('04:59')), false);
+  assert.equal(markWindowOpen(state, at('05:00')), true);
+  assert.equal(markWindowOpen(state, at('09:59')), true);
+  assert.equal(markWindowOpen(state, at('10:00')), false);
+  assert.equal(markWindowOpen(null, at('07:00')), false);
+});
+
+test('подтверждение сегодняшнего выхода — с 10:00', () => {
+  assert.equal(confirmOpen('10:00', SERVER_NOW, at('09:59')), false);
+  assert.equal(confirmOpen('10:00', SERVER_NOW, at('10:00')), true);
+  assert.equal(confirmOpen(null, SERVER_NOW, at('08:00')), true);
+});
+
+test('выбор при отметке: одна бригада — без выбора; несколько; водитель в бригаде (П-СМ-04, П-СМ-20а)', () => {
+  assert.deepEqual(markChoices({ brigades: [{ id: 1, name: 'Альфа' }] }).map((c) => c.body), [{ brigade_id: 1 }]);
+  assert.deepEqual(markChoices({ brigades: [{ id: 1, name: 'Альфа' }, { id: 2, name: 'Бета' }] }).map((c) => c.title), ['Альфа', 'Бета']);
+  const driver = markChoices({ driver: true, brigades: [{ id: 1, name: 'Альфа' }] });
+  assert.deepEqual(driver.map((c) => [c.title, c.body]), [['Альфа', { brigade_id: 1, as_driver: false }], ['Водителем', { as_driver: true }]]);
+  assert.deepEqual(markChoices({ driver: true, brigades: [] }).map((c) => c.body), [{ as_driver: true }]);
+});
+
+test('плашка после отметки: бригада, подпись, состав', () => {
+  const state = { mark: { brigade_id: 2, brigade_name: 'Бета' }, brigades: [{ id: 1 }, { id: 2, crew: [{ name: 'Иванов Иван Иванович' }, { name: 'Петров Пётр' }] }] };
+  assert.equal(markedBrigade(state).id, 2);
+  assert.equal(markTitle(state.mark), 'Бета');
+  assert.equal(markTitle({ as_driver: true }), 'Водителем');
+  assert.equal(crewText(markedBrigade(state).crew), 'Иванов И. И., Петров П.');
+  assert.equal(markedBrigade({ mark: { as_driver: true }, brigades: [{ id: 1 }] }), null);
+});
+
+test('статусы бригады и водителя (П-ЗД-39, П-СМ-21а)', () => {
+  assert.equal(brigadeStatus({ status: 'unconfirmed' }), 'Не подтверждён');
+  assert.equal(brigadeStatus({ status: 'confirmed', confirmed_by: { name: 'Сидоров Сидор Сидорович' } }), 'Подтверждено: Сидоров С. С.');
+  assert.equal(driverStatus({ status: 'in_brigade' }), 'Отметился в бригаде');
+  assert.equal(driverStatus({ status: 'not_marked' }), 'Не отметился');
+  assert.equal(driverStatus({ status: 'unconfirmed' }), 'Не подтверждён');
+  assert.equal(driverStatus({ status: 'changed', changed_by: { name: 'Админов Админ' } }), 'Изменено: Админов А.');
+});
+
+test('пометки для подтверждающего (П-СМ-11)', () => {
+  assert.deepEqual(personMarks({ in_crew: false, offline: true }), ['нет в заявке', 'без связи']);
+  assert.deepEqual(personMarks({ time_unverified: true }), ['время не проверено']);
+  assert.deepEqual(personMarks({ name: 'Без пометок' }), []);
+});
+
+test('тело подтверждения: снять можно, добавить нельзя; экранный список для работы без связи (П-СМ-13а)', () => {
+  const block = {
+    brigade: { can_confirm: true, crew: [{ id: 1 }, { id: 2 }, { id: 3, in_crew: false }] },
+    driver: { can_confirm: true },
+  };
+  assert.deepEqual(confirmBody(block, [1, 3], true), { staff_ids: [1], shown_staff_ids: [1, 2], driver: true });
+  assert.deepEqual(confirmBody(block, [], false), { staff_ids: [], shown_staff_ids: [1, 2], driver: false });
+  // Бригада уже подтверждена — подтверждается только водитель
+  assert.deepEqual(confirmBody({ brigade: { can_confirm: false, crew: [{ id: 1 }] }, driver: { can_confirm: true } }, [1], true),
+    { staff_ids: null, shown_staff_ids: null, driver: true });
+});
+
+test('плашка за прошлый день: вчерашняя отметка и состав не показываются, сегодняшняя очередь — да (П-СМ-03а, 20.11.2026)', () => {
+  const yesterday = {
+    date: '2026-11-19',
+    eligible: true,
+    mark: { brigade_id: 5, brigade_name: 'Альфа' },
+    brigades: [{
+      id: 5, name: 'Альфа', crew: [{ id: 1, name: 'Петров Пётр' }], declared: { staff_ids: [1] }, confirmed: { by: { name: 'Иванов Иван' } },
+      members: [{ id: 1, name: 'Петров Пётр', marked: true }],
+    }],
+  };
+  assert.equal(dayState(yesterday, '2026-11-19'), yesterday);
+  assert.equal(dayState(null, '2026-11-20'), null);
+  const today = dayState(yesterday, '2026-11-20');
+  assert.equal(today.date, '2026-11-20');
+  assert.equal(today.mark, null);
+  assert.equal(today.eligible, true);
+  assert.deepEqual(today.brigades, [{ id: 5, name: 'Альфа', crew: [], declared: null, confirmed: null, members: [{ id: 1, name: 'Петров Пётр', marked: false }] }]);
+  assert.equal(markedBrigade(today), null);
+
+  // Отметка без связи вчера ещё в очереди — сегодня она не «Вы отметились»
+  assert.equal(outboxDay({ date: '2026-11-19', pressedAt: '2026-11-20T04:00:00.000Z' }), '2026-11-19');
+  const local = new Date(2026, 10, 19, 7, 30);
+  assert.equal(outboxDay({ pressedAt: local.toISOString() }), '2026-11-19');
+  assert.equal(outboxDay({}), null);
+});
+
+test('заявить состав — с 05:00 до конца дня, как окно отметки начинается (П-СМ-07)', () => {
+  const state = { now: SERVER_NOW, window: { from: '05:00', to: '10:00' } };
+  assert.equal(crewWindowOpen(state, at('02:00')), false);
+  assert.equal(crewWindowOpen(state, at('04:59')), false);
+  assert.equal(crewWindowOpen(state, at('05:00')), true);
+  assert.equal(crewWindowOpen(state, at('10:00')), true);
+  assert.equal(crewWindowOpen(state, at('23:59')), true);
+  assert.equal(crewWindowOpen(null, at('07:00')), false);
+});
+
+// Задание на 19.11; блок с правом подтверждать (may_confirm), но без разрешения на момент загрузки (can_confirm)
+const part = (extra = {}) => ({ may_confirm: true, can_confirm: false, crew: [{ id: 1 }], ...extra });
+
+test('без связи: карточка, загруженная в день задания до 10:00, подтверждается с 10:00 по серверным часам (П-СМ-10, П-СМ-13а)', () => {
+  const block = { date: '2026-11-19', confirm_from: '10:00', brigade: part(), driver: part() };
+  assert.equal(confirmAllowed(block.brigade, block, SERVER_NOW, at('09:59')), false);
+  assert.equal(confirmAllowed(block.brigade, block, SERVER_NOW, at('10:00')), true);
+  assert.equal(confirmAllowed(block.driver, block, SERVER_NOW, at('10:00')), true);
+  // Будущее задание — нет; прошлое (загружено в его день до 10:00) — сразу; права нет — нет
+  assert.equal(confirmAllowed(block.brigade, { ...block, date: '2026-11-20' }, SERVER_NOW, at('12:00')), false);
+  assert.equal(confirmAllowed(block.brigade, { ...block, date: '2026-11-18' }, SERVER_NOW, at('08:00')), true);
+  assert.equal(confirmAllowed(part({ may_confirm: false }), block, SERVER_NOW, at('12:00')), false);
+  // Пояс организации неизвестен — только по разрешению сервера
+  assert.equal(confirmAllowed(block.brigade, block, null, at('12:00')), false);
+  assert.equal(confirmAllowed(part({ can_confirm: true }), block, null, at('12:00')), true);
+});
+
+test('без связи карточка, загруженная раньше дня задания, не подтверждает: отметок того дня в ней нет', () => {
+  // Блок сервера для задания на завтра: состав пуст, водитель не отметился, confirm_from нет (attendance-block.service)
+  const loadedBefore = {
+    date: '2026-11-19',
+    confirm_from: null,
+    brigade: { id: 5, crew: [], status: 'unconfirmed', can_confirm: false, may_confirm: true },
+    driver: { id: 9, status: 'not_marked', can_confirm: false, may_confirm: false },
+  };
+  // Иначе ушло бы пустое подтверждение: сервер записал бы «никто не работал», настоящие отметки — «после подтверждения»
+  assert.equal(confirmAllowed(loadedBefore.brigade, loadedBefore, SERVER_NOW, at('10:30')), false);
+  assert.equal(confirmAllowed(loadedBefore.driver, loadedBefore, SERVER_NOW, at('10:30')), false);
+  assert.equal(confirmButton(loadedBefore, false, false, SERVER_NOW, at('09:00')), null);
+  assert.equal(confirmButton(loadedBefore, false, false, SERVER_NOW, at('10:30')), null);
+  // Прошлое задание, загруженное раньше своего дня, — тоже
+  const past = { ...loadedBefore, date: '2026-11-18' };
+  assert.equal(confirmAllowed(past.brigade, past, SERVER_NOW, at('08:00')), false);
+});
+
+test('без связи пустой видимый состав тоже подтверждается — «никто не работал» (П-СМ-12)', () => {
+  const empty = { date: '2026-11-19', confirm_from: '10:00', brigade: part({ crew: [] }) };
+  assert.equal(confirmAllowed(empty.brigade, empty, SERVER_NOW, at('10:30')), true);
+  const notDeclared = { ...empty, brigade: part({ crew: [{ id: 3, in_crew: false }] }) };
+  assert.equal(confirmAllowed(notDeclared.brigade, notDeclared, SERVER_NOW, at('10:30')), true);
+  assert.deepEqual(confirmBody(notDeclared, [], true, { brigade: true, driver: false }), { staff_ids: [], shown_staff_ids: [], driver: false });
+});
+
+test('кнопка «Подтвердить»: с 10:00 — подпись до 10:00; после 10:00 неактивной «с 10:00» не бывает; в очереди — нет кнопки', () => {
+  const block = { date: '2026-11-19', confirm_from: '10:00', brigade: part(), driver: null };
+  assert.deepEqual(confirmButton(block, false, false, SERVER_NOW, at('09:00')), { title: 'Подтвердить с 10:00', disabled: true });
+  assert.deepEqual(confirmButton(block, true, false, SERVER_NOW, at('10:00')), { title: 'Подтвердить', disabled: false });
+  // Подтверждение ждёт связи — кнопки нет (раньше — «Подтвердить с 10:00» и после 10:00)
+  assert.equal(confirmButton(block, false, true, SERVER_NOW, at('11:00')), null);
+  // Подтверждать нечего, а 10:00 уже наступило — кнопки нет
+  assert.equal(confirmButton(block, false, false, SERVER_NOW, at('11:00')), null);
+  // Загружена раньше дня задания (confirm_from нет) — кнопки нет
+  assert.equal(confirmButton({ ...block, confirm_from: null }, false, false, SERVER_NOW, at('09:00')), null);
+  // Прошлое задание: «с 10:00» не показывается и до 10:00 следующего дня
+  assert.equal(confirmButton({ ...block, date: '2026-11-18' }, false, false, SERVER_NOW, at('08:00')), null);
+  // Пояс организации неизвестен — подпись, как раньше
+  assert.deepEqual(confirmButton(block, false, false, null, at('11:00')), { title: 'Подтвердить с 10:00', disabled: true });
+  assert.equal(confirmButton(null, true, false, SERVER_NOW, at('11:00')), null);
+});
+
+test('подтверждение в очереди: «Подтверждено» — у того, что подтверждали (П-ЗД-42, П-СМ-21а)', () => {
+  const outbox = [
+    { kind: 'mark', taskId: null, body: {} },
+    { kind: 'confirm', taskId: 7, body: { staff_ids: null, shown_staff_ids: null, driver: true } },
+    { kind: 'confirm', taskId: '8', body: { staff_ids: [], shown_staff_ids: [], driver: false } },
+  ];
+  assert.deepEqual(pendingConfirm(outbox, 7), { brigade: false, driver: true });
+  assert.deepEqual(pendingConfirm(outbox, 8), { brigade: true, driver: false });
+  assert.equal(pendingConfirm(outbox, 9), null);
+  assert.equal(pendingConfirm(null, 7), null);
+});
+
+test('сервер не принял действие без связи — заголовок по виду действия (п. 9.3)', () => {
+  assert.equal(outboxRejectedTitle({ kind: 'mark' }), 'Отметка не принята');
+  assert.equal(outboxRejectedTitle({ kind: 'crew' }), 'Заявка состава не принята');
+  assert.equal(outboxRejectedTitle({ kind: 'confirm' }), 'Не подтверждено');
+});
+
+test('значок с 17:00: открытый экран обновляется в 17:00 по времени организации, после — завтра в 17:00 (П-ЗД-44)', () => {
+  assert.equal(BADGE_FROM, '17:00');
+  assert.equal(untilOrgTime(BADGE_FROM, SERVER_NOW, at('16:00')), 60 * 60000);
+  assert.equal(untilOrgTime(BADGE_FROM, SERVER_NOW, at('16:59')), 60000);
+  assert.equal(untilOrgTime(BADGE_FROM, SERVER_NOW, at('17:00')), 24 * 60 * 60000);
+  assert.equal(untilOrgTime(BADGE_FROM, SERVER_NOW, at('18:00')), 23 * 60 * 60000);
+  // Телефон в другом поясе: считается по смещению организации
+  assert.equal(untilOrgTime(BADGE_FROM, '2026-11-19T07:00:00+05:00', Date.parse('2026-11-19T11:00:00Z')), 60 * 60000);
+  assert.equal(untilOrgTime(BADGE_FROM, null, at('16:00')), null);
+});

@@ -101,9 +101,9 @@ export const CalendarModal = ({ visible, selectedDate, availableDates, unconfirm
       }
     }
 
-    // Даты с неподтверждёнными выходами (П-ЗД-44)
+    // Даты с неподтверждёнными выходами (П-ЗД-44); недоступная по фильтру остаётся серой, как другие недоступные
     Object.keys(unconfirmedDates || {}).forEach((date) => {
-      if (date === selectedDateString) return;
+      if (date === selectedDateString || marked[date]?.disabled) return;
       marked[date] = { ...marked[date], customStyles: { text: { color: theme.danger, fontWeight: '700' } } };
     });
 

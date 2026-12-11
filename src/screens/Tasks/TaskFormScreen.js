@@ -27,8 +27,9 @@ export default function TaskFormScreen({ navigation, route }) {
   const theme = useTheme();
   const s = styles(theme);
   const today = useToday();
-  const [initialForm] = useState(() => formFromTask(original, initialDate || today));
-  const [form, setForm] = useState(() => (original ? initialForm : { ...initialForm, executor, object }));
+  // Исполнитель и объект, выбранные в шторках, — часть начальной формы: без правок в самой форме выход без вопроса
+  const [initialForm] = useState(() => formFromTask(original, initialDate || today, { executor, object }));
+  const [form, setForm] = useState(initialForm);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [leaveAction, setLeaveAction] = useState(null);
@@ -501,7 +502,6 @@ export default function TaskFormScreen({ navigation, route }) {
         visible={!!leaveAction}
         onClose={() => setLeaveAction(null)}
         title="Выйти без сохранения?"
-        message="Введённое в задании не сохранится."
         buttons={(
           <>
             <DialogButton title="Остаться" onPress={() => setLeaveAction(null)} />

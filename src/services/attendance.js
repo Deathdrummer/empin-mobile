@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Toast from 'react-native-toast-message';
 import api from './api';
-import { noteServerToday } from './production';
+import { cachedTask, emitTasksChanged, noteServerToday, saveTask } from './production';
 import { getUserFacingError } from '../utils/userFacingError';
 import { isOfflineError } from '../utils/tasks';
+import { outboxRejectedTitle } from '../utils/attendance';
 
 /**
  * Выход на смену (ТЗ, раздел 7): плашка, самоотметка, заявка состава, подтверждение в задании. Без связи действие лежит
@@ -73,6 +75,9 @@ const RETRY_MS = 20000;
 let queue = null;
 let flushing = false;
 let retryTimer = null;
+// Выход из учётки: ответы на действия прежнего сотрудника, пришедшие после него, не применяются, его очередь не
+// продолжается
+let account = 0;
 const queueListeners = new Set();
 const resultListeners = new Set();
 
@@ -108,23 +113,41 @@ const scheduleRetry = () => {
   if ((queue || []).length) retryTimer = setTimeout(() => flushAttendance(), RETRY_MS);
 };
 
+/** Подтверждение из очереди принято: сохранённая карточка задания — с блоком «Выход» из ответа (откроется и без связи) */
+const saveConfirmed = async (item, result) => {
+  const own = account;
+  const saved = result?.attendance ? await cachedTask(item.taskId) : null;
+  if (saved && own === account) saveTask(item.taskId, { ...saved, attendance: result.attendance });
+};
+
 const finish = (item, result, error = null) => {
   queue = queue.filter((entry) => entry.uuid !== item.uuid);
   persist();
   notify();
+  // Не принято — причина на любом экране, а не только при открытой плашке сегодняшнего дня (п. 9.3, П-СМ-13а)
+  if (error) Toast.show({ type: 'error', text1: outboxRejectedTitle(item), text2: error, position: 'top' });
   resultListeners.forEach((listener) => listener(item, result, error));
+  if (item.kind === 'confirm') {
+    saveConfirmed(item, result).catch(() => {});
+    // Значки неподтверждённых и счётчик в календаре — заново (П-ЗД-44)
+    emitTasksChanged([item.date]);
+  }
 };
 
 /** Отправить ожидающее по порядку: отметка раньше заявки и подтверждения */
 export const flushAttendance = async () => {
   if (flushing) return;
   flushing = true;
+  const own = account;
   try {
     await load();
     for (const item of [...queue]) {
       try {
-        finish(item, await send(item, true));
+        const result = await send(item, true);
+        if (own !== account) return;
+        finish(item, result);
       } catch (error) {
+        if (own !== account) return;
         const status = error?.response?.status;
         if (isOfflineError(error) || !status || status >= 500 || status === 429) break;
         finish(item, null, getUserFacingError(error, 'Не принято'));
@@ -142,12 +165,14 @@ export const flushAttendance = async () => {
  * @returns {Promise<{data?: object, queued?: boolean}>} ответ сервера или признак «уйдёт при появлении связи»
  */
 export const submitAttendance = async ({ kind, taskId = null, body, staffId, date = null }) => {
+  const own = account;
   await load();
   const item = { uuid: newUuid(), kind, taskId, body, staffId, date, pressedAt: new Date().toISOString() };
   try {
     return { data: await send(item, false) };
   } catch (error) {
-    if (!isOfflineError(error)) throw error;
+    // Учётку сменили, пока шёл запрос, — в очередь следующего сотрудника не кладём
+    if (!isOfflineError(error) || own !== account) throw error;
     queue = [...queue, item];
     persist();
     notify();
@@ -175,6 +200,7 @@ export const subscribeAttendanceResult = (listener) => {
 
 /** Выход из учётки: очередь и плашка прежнего сотрудника не должны остаться */
 export const clearAttendanceState = async () => {
+  account += 1;
   clearTimeout(retryTimer);
   queue = [];
   notify();

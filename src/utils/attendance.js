@@ -44,6 +44,8 @@ const minutesOf = (hhmm) => {
 
 const DAY_MS = 24 * 60 * 60000;
 const CONFIRM_RECHECK_MS = 30000;
+/** Значок неподтверждённых выходов на сегодняшних заданиях — с 17:00 (П-ЗД-44), как BADGE_FROM сервера */
+export const BADGE_FROM = '17:00';
 
 /**
  * Через сколько мс перечитать блок «Выход», чтобы «Подтвердить с 10:00» стала активной сама (П-СМ-10): в confirmFrom
@@ -58,12 +60,27 @@ export const confirmRefreshDelay = (confirmFrom, serverNowIso, nowMs) => {
   return left > 0 ? left : CONFIRM_RECHECK_MS;
 };
 
+/**
+ * Через сколько мс по времени организации наступит hhmm — сегодня, а если уже прошло, то завтра (значок с 17:00
+ * появляется и на открытом экране, П-ЗД-44). null — пояс организации неизвестен
+ */
+export const untilOrgTime = (hhmm, serverNowIso, nowMs) => {
+  const offset = offsetMinutes(serverNowIso);
+  if (offset === null) return null;
+  const passed = (((nowMs + offset * 60000) % DAY_MS) + DAY_MS) % DAY_MS;
+  const left = minutesOf(hhmm) * 60000 - passed;
+  return left > 0 ? left : left + DAY_MS;
+};
+
 /** Окно отметки 05:00–10:00 сейчас открыто (10:00 — уже нет) */
 export const markWindowOpen = (state, nowMs) => {
   if (!state?.window) return false;
   const now = orgMinutes(state.now, nowMs);
   return now >= minutesOf(state.window.from) && now < minutesOf(state.window.to);
 };
+
+/** Заявить состав можно в день смены с 05:00 до конца дня (П-СМ-07): начало — как у окна отметки */
+export const crewWindowOpen = (state, nowMs) => !!state?.window && orgMinutes(state.now, nowMs) >= minutesOf(state.window.from);
 
 /** Дата организации «сейчас» (ГГГГ-ММ-ДД) по смещению из серверного «сейчас»; пояс неизвестен — null */
 const orgDateKey = (serverNowIso, nowMs) => {
@@ -74,20 +91,49 @@ const orgDateKey = (serverNowIso, nowMs) => {
 /**
  * Можно ли нажать «Подтвердить» (П-СМ-13а): сервер разрешил при загрузке карточки (can_confirm) или право есть
  * (may_confirm), а по серверным часам уже наступило confirm_from дня задания — так кнопка включается и без связи.
- * Без связи бригаду подтверждают по показанному составу: пустой так не подтверждается
+ * confirm_from есть у карточки, загруженной в день задания до 10:00. В загруженной раньше дня задания отметок того
+ * дня ещё нет: её пустой состав без связи не подтверждается. Пустой состав, загруженный в день задания, — да (П-СМ-12)
  */
 export const confirmAllowed = (part, block, serverNowIso, nowMs) => {
   if (!part) return false;
   if (part.can_confirm) return true;
   const day = orgDateKey(serverNowIso, nowMs);
-  if (!part.may_confirm || !block?.date || !day) return false;
-  if (part.crew && !part.crew.some((person) => person.in_crew !== false)) return false;
+  if (!part.may_confirm || !block?.date || !block.confirm_from || !day) return false;
   if (block.date < day) return true;
-  return block.date === day && !!block.confirm_from && orgMinutes(serverNowIso, nowMs) >= minutesOf(block.confirm_from);
+  return block.date === day && orgMinutes(serverNowIso, nowMs) >= minutesOf(block.confirm_from);
 };
 
 /** Подтверждение сегодняшнего выхода доступно с 10:00 */
 export const confirmOpen = (confirmFrom, serverNowIso, nowMs) => !confirmFrom || orgMinutes(serverNowIso, nowMs) >= minutesOf(confirmFrom);
+
+/**
+ * Кнопка блока «Выход»: «Подтвердить», пока можно; «Подтвердить с 10:00» (неактивна) — сегодня до 10:00; подтверждение
+ * ждёт связи или подтверждать нечего — кнопки нет (null)
+ */
+export const confirmButton = (block, canConfirm, pending, serverNowIso, nowMs) => {
+  if (!block || pending) return null;
+  if (canConfirm) return { title: 'Подтвердить', disabled: false };
+  if (!block.confirm_from) return null;
+  const day = orgDateKey(serverNowIso, nowMs);
+  const reached = !!day && (block.date < day || orgMinutes(serverNowIso, nowMs) >= minutesOf(block.confirm_from));
+  return reached ? null : { title: `Подтвердить с ${block.confirm_from}`, disabled: true };
+};
+
+/**
+ * Подтверждение этого задания, ждущее связи: что в нём — состав бригады (staff_ids) и/или водитель (П-ЗД-42,
+ * П-СМ-21а). null — в очереди нет
+ */
+export const pendingConfirm = (outbox, taskId) => {
+  const item = (outbox || []).find((entry) => entry.kind === 'confirm' && Number(entry.taskId) === Number(taskId));
+  return item ? { brigade: item.body?.staff_ids != null, driver: !!item.body?.driver } : null;
+};
+
+/** Заголовок сообщения, когда сервер не принял действие, сделанное без связи (п. 9.3); причина — второй строкой */
+export const outboxRejectedTitle = (item) => {
+  if (item?.kind === 'mark') return 'Отметка не принята';
+  if (item?.kind === 'crew') return 'Заявка состава не принята';
+  return 'Не подтверждено';
+};
 
 /**
  * Что выбрать при отметке: одна бригада — сразу; несколько — выбор бригады; водитель в бригаде — «в бригаде»

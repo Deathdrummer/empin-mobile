@@ -9,7 +9,9 @@ import {
   loadAttendanceToday, serverNow, submitAttendance, subscribeAttendanceResult, useAttendanceOutbox, useAttendanceToday,
 } from '../../services/attendance';
 import { getToday } from '../../services/production';
-import { crewText, dayState, markChoices, markedBrigade, markTitle, markWindowOpen, outboxDay } from '../../utils/attendance';
+import {
+  crewText, crewWindowOpen, dayState, markChoices, markedBrigade, markTitle, markWindowOpen, outboxDay,
+} from '../../utils/attendance';
 import { shortName } from '../../utils/tasks';
 import { getUserFacingError } from '../../utils/userFacingError';
 
@@ -38,11 +40,9 @@ export const ShiftCard = ({ staffId, refreshKey = 0 }) => {
   useEffect(() => {
     if (saved?.date && saved.date !== today) reload();
   }, [saved?.date, today, reload]);
-  useEffect(() => subscribeAttendanceResult((item, result, error) => {
-    if (error) Toast.show({ type: 'error', text1: item.kind === 'crew' ? 'Заявка состава не принята' : 'Отметка не принята', text2: error, position: 'top' });
-    reload();
-  }), [reload]);
-  // Окно 05:00–10:00 открывается и закрывается само, пока экран открыт
+  // Действие из очереди принято или нет (причину показывает очередь) — плашка заново
+  useEffect(() => subscribeAttendanceResult(() => { reload(); }), [reload]);
+  // Окно 05:00–10:00 (и заявка состава с 05:00) открывается и закрывается само, пока экран открыт
   useEffect(() => {
     const timer = setInterval(() => setTick((tick) => tick + 1), 30000);
     return () => clearInterval(timer);
@@ -53,6 +53,8 @@ export const ShiftCard = ({ staffId, refreshKey = 0 }) => {
   const mark = state?.mark || (pendingMark ? pendingMarkOf(pendingMark, state) : null);
   const brigade = markedBrigade(state) || (mark?.brigade_id ? (state?.brigades || []).find((b) => b.id === mark.brigade_id) : null);
   const open = markWindowOpen(state, serverNow().getTime());
+  // Заявить состав — с 05:00 до конца дня (П-СМ-07), как «Выйти на смену» — только в своё окно
+  const crewOpen = crewWindowOpen(state, serverNow().getTime());
   const choices = useMemo(() => markChoices(state), [state]);
 
   // Право «Заявлять состав» без бригады — плашка с одной кнопкой и предупреждением при нажатии (п. 7.2; инт. 8.2)
@@ -143,7 +145,7 @@ export const ShiftCard = ({ staffId, refreshKey = 0 }) => {
             <DialogButton
               title={pendingCrew ? 'Состав заявлен' : 'Заявить состав'}
               onPress={startDeclare}
-              disabled={ownBrigades.length > 0 && ownBrigades.every((b) => b.confirmed)}
+              disabled={!crewOpen || (ownBrigades.length > 0 && ownBrigades.every((b) => b.confirmed))}
               loading={busy === 'crew'}
             />
           ) : null}

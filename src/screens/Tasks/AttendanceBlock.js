@@ -4,7 +4,9 @@ import Toast from 'react-native-toast-message';
 import { Ionicons } from '@expo/vector-icons';
 import { DialogButton } from '../../components/ui/Dialog';
 import { serverNow, submitAttendance, useAttendanceOutbox } from '../../services/attendance';
-import { brigadeStatus, checkedCrew, confirmAllowed, confirmBody, driverStatus, personMarks } from '../../utils/attendance';
+import {
+  brigadeStatus, checkedCrew, confirmAllowed, confirmBody, confirmButton, driverStatus, pendingConfirm, personMarks,
+} from '../../utils/attendance';
 import { shortName } from '../../utils/tasks';
 import { getUserFacingError } from '../../utils/userFacingError';
 
@@ -15,7 +17,9 @@ import { getUserFacingError } from '../../utils/userFacingError';
  */
 export const AttendanceBlock = ({ s, theme, block, taskId, staffId, serverNowIso, onChanged }) => {
   const outbox = useAttendanceOutbox(staffId);
-  const pending = outbox.some((item) => item.kind === 'confirm' && Number(item.taskId) === Number(taskId));
+  // Подтверждение без связи ждёт отправки: «Подтверждено» — у того, что подтверждали (состав, водитель)
+  const waiting = pendingConfirm(outbox, taskId);
+  const pending = !!waiting;
   const brigade = block?.brigade;
   const driver = block?.driver;
   // Снятые подтверждающим: карточка перечитывается и при открытом блоке
@@ -28,12 +32,15 @@ export const AttendanceBlock = ({ s, theme, block, taskId, staffId, serverNowIso
   const nowMs = serverNow().getTime();
   const can = { brigade: confirmAllowed(brigade, block, serverNowIso, nowMs), driver: confirmAllowed(driver, block, serverNowIso, nowMs) };
   const canConfirm = !pending && (can.brigade || can.driver);
+  const button = confirmButton(block, canConfirm, pending, serverNowIso, nowMs);
   const toggle = (id) => setUnchecked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
 
   const confirm = async () => {
     setBusy(true);
     try {
-      const result = await submitAttendance({ kind: 'confirm', taskId, body: confirmBody(block, checked, driverChecked, can), staffId });
+      const result = await submitAttendance({
+        kind: 'confirm', taskId, body: confirmBody(block, checked, driverChecked, can), staffId, date: block.date,
+      });
       if (result.data?.attendance) onChanged(result.data.attendance);
       Toast.show({ type: 'success', text1: 'Подтверждено', position: 'top' });
     } catch (error) {
@@ -57,11 +64,11 @@ export const AttendanceBlock = ({ s, theme, block, taskId, staffId, serverNowIso
               </View>
               <View style={s.rowBody}>
                 <Text style={s.rowTitle}>{brigade.name}</Text>
-                <Text style={s.rowSub}>{pending ? 'Подтверждено' : brigadeStatus(brigade)}</Text>
+                <Text style={s.rowSub}>{waiting?.brigade ? 'Подтверждено' : brigadeStatus(brigade)}</Text>
                 {brigade.declared_by ? <Text style={s.rowSub}>{`Заявил состав: ${shortName(brigade.declared_by.name)}`}</Text> : null}
                 {brigade.changed_by ? <Text style={s.rowSub}>{`Изменено: ${shortName(brigade.changed_by.name)}`}</Text> : null}
               </View>
-              {pending ? <Ionicons name="cloud-offline-outline" size={18} color={theme.textSecondary} /> : null}
+              {waiting?.brigade ? <Ionicons name="cloud-offline-outline" size={18} color={theme.textSecondary} /> : null}
             </View>
             {(brigade.crew || []).length ? brigade.crew.map((person) => {
               const selectable = can.brigade && !pending && person.in_crew !== false;
@@ -103,19 +110,20 @@ export const AttendanceBlock = ({ s, theme, block, taskId, staffId, serverNowIso
             )}
             <View style={s.rowBody}>
               <Text style={s.rowTitle}>{shortName(driver.name)}</Text>
-              <Text style={s.rowSub}>{`Водитель · ${driverStatus(driver)}`}</Text>
+              <Text style={s.rowSub}>{`Водитель · ${waiting?.driver ? 'Подтверждено' : driverStatus(driver)}`}</Text>
               {personMarks(driver).length ? <Text style={s.rowSub}>{personMarks(driver).join(', ')}</Text> : null}
             </View>
+            {waiting?.driver ? <Ionicons name="cloud-offline-outline" size={18} color={theme.textSecondary} /> : null}
           </Pressable>
         ) : null}
 
-        {canConfirm || block.confirm_from ? (
+        {button ? (
           <View style={[s.row, s.rowBorder]}>
             <DialogButton
-              title={block.confirm_from && !canConfirm ? `Подтвердить с ${block.confirm_from}` : 'Подтвердить'}
+              title={button.title}
               variant="primary"
               onPress={confirm}
-              disabled={!canConfirm}
+              disabled={button.disabled}
               loading={busy}
             />
           </View>

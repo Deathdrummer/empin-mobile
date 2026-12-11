@@ -23,7 +23,8 @@ import { useAfterModalClose } from '../../hooks/useAfterModalClose';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import { DayCard } from './components/DayCard';
 import { ShiftCard } from '../Tasks/ShiftCard';
-import { flushAttendance } from '../../services/attendance';
+import { flushAttendance, serverNow } from '../../services/attendance';
+import { BADGE_FROM, untilOrgTime } from '../../utils/attendance';
 import { flushReports, loadDueReports, prefetchReportScreens, useDueReports } from '../../services/reports';
 import { reportPrefetchIds } from '../../utils/reports';
 import { NoticeCard } from '../Tasks/NoticeCard';
@@ -42,6 +43,8 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const WINDOW_DAYS = 365;
 // Сколько дней по сторонам от открытого подгружать заранее (и держать для работы без связи)
 const PRELOAD_DAYS = 3;
+// Запас после 17:00, чтобы сервер с часами чуть позади телефона уже ставил значок
+const BADGE_RECHECK_MS = 5000;
 
 /**
  * План-график (ТЗ п. 3.2, 6.4; инт., блок 7) — прежний «Табель», доведённый до правил ТЗ: один день — один экран, под
@@ -229,6 +232,14 @@ function PlanScreenContent() {
     });
     return () => subscription.remove();
   }, []);
+  // Значок и счётчик сегодняшних неподтверждённых — с 17:00 (П-ЗД-44): открытый экран обновляется в это время сам;
+  // «кто я» при этом перечитывается — следующий раз назначается на завтра
+  useEffect(() => {
+    const delay = untilOrgTime(BADGE_FROM, me?.time?.now, serverNow().getTime());
+    if (delay === null) return undefined;
+    const timer = setTimeout(() => { if (wasFocused.current) quietRefresh.current(); }, delay + BADGE_RECHECK_MS);
+    return () => clearTimeout(timer);
+  }, [me?.time?.now]);
 
   // Задание создано, изменено, удалено или вставлено — окно вокруг открытого дня перечитываем сразу, остальные дни (и
   // далёкие даты задания) — когда их откроют

@@ -9,7 +9,7 @@ import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import {
   cachedTask, emitTasksChanged, forgetTask, productionAPI, saveTask, setCopiedTask, subscribeAccessChanged, useProductionMe, useToday,
 } from '../../services/production';
-import { serverNow } from '../../services/attendance';
+import { serverNow, subscribeAttendanceResult } from '../../services/attendance';
 import { confirmRefreshDelay } from '../../utils/attendance';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
@@ -42,6 +42,8 @@ export default function TaskScreen({ navigation, route }) {
   const [inviting, setInviting] = useState(false);
   const [staff, setStaff] = useState(null);
   const [scrolled, setScrolled] = useState(false);
+  // Отрисовать заново в 10:00: без связи перечитанная карточка та же, а кнопка считается по часам
+  const [, setTick] = useState(0);
   const today = useToday();
   const me = useProductionMe();
 
@@ -84,13 +86,24 @@ export default function TaskScreen({ navigation, route }) {
   }, [load]));
   // Права или состав бригад изменились в ERP — карточка по новым правам сразу (П-ПР-24)
   useEffect(() => subscribeAccessChanged(() => { load(); }), [load]);
-  // «Подтвердить с 10:00»: в 10:00 по серверному времени карточка перечитывается и кнопка становится активной
+  // «Подтвердить с 10:00»: в 10:00 по серверному времени карточка перечитывается и кнопка становится активной, без
+  // связи — тоже
   useEffect(() => {
     const delay = confirmRefreshDelay(attendance?.confirm_from, me?.time?.now, serverNow().getTime());
     if (delay === null) return undefined;
-    const timer = setTimeout(load, delay);
+    const timer = setTimeout(() => {
+      setTick((tick) => tick + 1);
+      load();
+    }, delay);
     return () => clearTimeout(timer);
   }, [attendance, me?.time?.now, load]);
+  // Подтверждение без связи дошло до сервера (принято или нет) — блок «Выход» по ответу, затем карточка заново: у бригады
+  // на дату блок один во всех её заданиях (П-ЗД-41, П-СМ-13а)
+  useEffect(() => subscribeAttendanceResult((item, result) => {
+    if (item.kind !== 'confirm') return;
+    if (Number(item.taskId) === Number(taskId) && result?.attendance) setAttendance(result.attendance);
+    load();
+  }), [taskId, load]);
 
   const offline = state === 'offline';
   const abilities = task?.abilities || {};

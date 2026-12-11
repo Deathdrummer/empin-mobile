@@ -300,10 +300,13 @@ export const filtersKey = (filters) => {
 
 // ---- Форма задания ----
 
-/** Начальное состояние формы: новое задание на дату или правка существующего */
-export const formFromTask = (task, dateKey) => {
+/**
+ * Начальное состояние формы: новое задание на дату или правка существующего. picked — исполнитель и объект нового
+ * задания, уже выбранные в шторках плана-графика (ИС-ЗД-01)
+ */
+export const formFromTask = (task, dateKey, picked = {}) => {
   if (!task) {
-    return { date: dateKey, object: null, executor: null, text: '', works: [], vehicle: null, driver: null };
+    return { date: dateKey, object: picked.object || null, executor: picked.executor || null, text: '', works: [], vehicle: null, driver: null };
   }
   return {
     date: task.date,
