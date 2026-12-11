@@ -1,10 +1,10 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../theme';
-import { useToday } from '../../services/production';
+import { subscribeAccessChanged, useToday } from '../../services/production';
 import { reportsAPI } from '../../services/reports';
 import { describeObjectEntry } from '../../utils/reports';
 import { executorTitle, formatDayShort, formatStamp } from '../../utils/tasks';
@@ -24,6 +24,8 @@ export default function ObjectHistoryScreen({ navigation, route }) {
   const [state, setState] = useState('loading');
   const [next, setNext] = useState(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  // Следующая страница не загрузилась — снова только по «Повторить», иначе список у конца запрашивает её по кругу
+  const [moreFailed, setMoreFailed] = useState(false);
   // Первая страница перечитана — запоздавшая следующая к ней не добавляется
   const generation = useRef(0);
 
@@ -34,15 +36,24 @@ export default function ObjectHistoryScreen({ navigation, route }) {
       if (current !== generation.current) return;
       setItems(data.items || []);
       setNext(data.next_before ?? null);
+      setMoreFailed(false);
       setState('ready');
-    } catch {
-      if (current === generation.current) setState('offline');
+    } catch (error) {
+      if (current !== generation.current) return;
+      if (error?.response?.status === 404) {
+        // Задание удалено или доступа больше нет — история с экрана убирается
+        setItems(null);
+        setState('gone');
+        return;
+      }
+      setState('offline');
     }
   }, [task?.id]);
 
-  const loadMore = async () => {
-    if (!next || loadingMore) return;
+  const loadMore = async (retry = false) => {
+    if (!next || loadingMore || (moreFailed && !retry)) return;
     const current = generation.current;
+    setMoreFailed(false);
     setLoadingMore(true);
     try {
       const data = await reportsAPI.objectHistory(task.id, { limit: PAGE, before: next });
@@ -50,13 +61,15 @@ export default function ObjectHistoryScreen({ navigation, route }) {
       setItems((list) => [...(list || []), ...(data.items || [])]);
       setNext(data.next_before ?? null);
     } catch {
-      // Нет связи — следующая попытка при прокрутке
+      if (current === generation.current) setMoreFailed(true);
     } finally {
       setLoadingMore(false);
     }
   };
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
+  // Права или состав бригад изменились в ERP — отчёты по заданиям, которые больше не видны, убираются (П-ПР-24)
+  useEffect(() => subscribeAccessChanged(() => { load(); }), [load]);
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
@@ -74,11 +87,13 @@ export default function ObjectHistoryScreen({ navigation, route }) {
       {items === null ? (
         state === 'loading' ? <ActivityIndicator style={s.loader} size="large" color={theme.accent} /> : (
           <View style={s.stub}>
-            <Ionicons name="cloud-offline-outline" size={44} color={theme.textMuted} />
-            <Text style={s.stubText}>Нет связи</Text>
-            <TouchableOpacity onPress={() => { setState('loading'); load(); }} style={s.retry}>
-              <Text style={s.retryText}>Повторить</Text>
-            </TouchableOpacity>
+            <Ionicons name={state === 'gone' ? 'lock-closed-outline' : 'cloud-offline-outline'} size={44} color={theme.textMuted} />
+            <Text style={s.stubText}>{state === 'gone' ? 'Задание удалено или нет доступа' : 'Нет связи'}</Text>
+            {state !== 'gone' ? (
+              <TouchableOpacity onPress={() => { setState('loading'); load(); }} style={s.retry}>
+                <Text style={s.retryText}>Повторить</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         )
       ) : (
@@ -87,9 +102,13 @@ export default function ObjectHistoryScreen({ navigation, route }) {
           keyExtractor={(item, index) => (item.type === 'report' ? `report-${item.task_id}` : `readiness-${item.id ?? `${item.at}-${index}`}`)}
           contentContainerStyle={s.list}
           ListEmptyComponent={<Text style={s.stubText}>Нет изменений</Text>}
-          onEndReached={loadMore}
+          onEndReached={() => loadMore()}
           onEndReachedThreshold={0.5}
-          ListFooterComponent={loadingMore ? <ActivityIndicator color={theme.accent} /> : null}
+          ListFooterComponent={loadingMore ? <ActivityIndicator color={theme.accent} /> : moreFailed ? (
+            <TouchableOpacity onPress={() => loadMore(true)} style={[s.retry, s.moreRetry]}>
+              <Text style={s.retryText}>Повторить</Text>
+            </TouchableOpacity>
+          ) : null}
           renderItem={({ item }) => {
             const entry = describeObjectEntry(item);
             return (
@@ -121,6 +140,7 @@ const styles = (theme) => StyleSheet.create({
   stubText: { fontSize: 15, color: theme.textSecondary, textAlign: 'center', marginTop: 40 },
   retry: { marginTop: 4, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 14, backgroundColor: theme.accentSoft },
   retryText: { fontSize: 14, fontWeight: '600', color: theme.accentText },
+  moreRetry: { alignSelf: 'center' },
   list: { paddingHorizontal: 16, paddingBottom: 40, gap: 10 },
   card: { backgroundColor: theme.surface, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, gap: 2 },
   title: { fontSize: 16, fontWeight: '600', color: theme.text },

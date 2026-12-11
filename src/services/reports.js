@@ -39,13 +39,23 @@ export const reportsAPI = {
 
 const newUuid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
+// Выход из учётки: ответы на запросы прежнего сотрудника, пришедшие после него, не сохраняются, его очередь не
+// продолжается
+let account = 0;
+
+/** Снимок учётки: экран берёт его при открытии, и его запросы, ответ на которые пришёл после выхода, ничего не пишут */
+export const reportsAccount = () => account;
+
 // ---- Справочник видов работ: на устройстве последняя полученная версия (раздел 12, п. 19) ----
 
 const CATALOG_KEY = '@workTypes';
+// Когда справочник последний раз получен с сервера
+let catalogAt = 0;
 
 export const loadWorkTypes = async () => {
   try {
     const items = (await reportsAPI.workTypes()).items || [];
+    catalogAt = Date.now();
     AsyncStorage.setItem(CATALOG_KEY, JSON.stringify(items)).catch(() => {});
     return items;
   } catch {
@@ -64,11 +74,16 @@ let screens = null;
 
 const loadScreens = async () => {
   if (screens) return screens;
+  const own = account;
+  let saved;
   try {
-    screens = JSON.parse((await AsyncStorage.getItem(SCREENS_KEY)) || '{}');
+    saved = JSON.parse((await AsyncStorage.getItem(SCREENS_KEY)) || '{}');
   } catch {
-    screens = {};
+    saved = {};
   }
+  // Вышли из учётки, пока читалось, — экраны прежнего сотрудника в память не возвращаются
+  if (own !== account) return screens || {};
+  if (!screens) screens = saved;
   return screens;
 };
 
@@ -85,8 +100,9 @@ export const cachedReport = async (staffId, taskId) => {
   return entry ? entry.data : null;
 };
 
-export const saveReportScreen = async (staffId, taskId, data) => {
+export const saveReportScreen = async (staffId, taskId, data, owner = account) => {
   await loadScreens();
+  if (owner !== account) return;
   screens[`${staffId}:${taskId}`] = { data, savedAt: Date.now() };
   persistScreens();
 };
@@ -96,7 +112,6 @@ export const saveReportScreen = async (staffId, taskId, data) => {
 const PREFETCH_MAX = 10;
 const PREFETCH_FRESH_MS = 6 * 3600000;
 let prefetching = false;
-let catalogAt = 0;
 
 /**
  * Вечером без связи отчёт по заданию дня создаётся, даже если днём его не открывали. За раз — не больше 10 экранов,
@@ -105,12 +120,12 @@ let catalogAt = 0;
 export const prefetchReportScreens = async (staffId, taskIds) => {
   if (!staffId || prefetching) return;
   prefetching = true;
+  const own = account;
   try {
-    if (Date.now() - catalogAt > PREFETCH_FRESH_MS) {
-      catalogAt = Date.now();
-      await loadWorkTypes();
-    }
+    // Не получен — снова в следующий раз
+    if (Date.now() - catalogAt > PREFETCH_FRESH_MS) await loadWorkTypes();
     await loadScreens();
+    if (own !== account) return;
     const started = Date.now();
     const wanted = taskIds
       .filter((taskId) => started - (screens[`${staffId}:${taskId}`]?.savedAt || 0) > PREFETCH_FRESH_MS)
@@ -119,12 +134,14 @@ export const prefetchReportScreens = async (staffId, taskIds) => {
     for (const taskId of wanted) {
       try {
         const data = await reportsAPI.show(taskId);
+        if (own !== account) return;
         const key = `${staffId}:${taskId}`;
         // Экран отчёта открыли, пока шёл запрос, — у него свежее
         if ((screens[key]?.savedAt || 0) >= started) continue;
         screens[key] = { data, savedAt: Date.now() };
         changed = true;
       } catch (error) {
+        if (own !== account) return;
         if (isOfflineError(error)) break;
       }
     }
@@ -145,16 +162,25 @@ let retryTimer = null;
 let serverFailures = 0;
 const queueListeners = new Set();
 const resultListeners = new Set();
+// Выгружается сейчас: такое фото на телефоне не удаляется — сервер может его уже принять
+let sending = null;
 
-const notify = () => queueListeners.forEach((listener) => listener(queue || []));
+const notify = () => queueListeners.forEach((listener) => listener(
+  (queue || []).map((item) => (item.uuid === sending ? { ...item, sending: true } : item)),
+));
 
 const load = async () => {
   if (queue) return queue;
+  const own = account;
+  let saved;
   try {
-    queue = JSON.parse((await AsyncStorage.getItem(OUTBOX_KEY)) || '[]');
+    saved = JSON.parse((await AsyncStorage.getItem(OUTBOX_KEY)) || '[]');
   } catch {
-    queue = [];
+    saved = [];
   }
+  // Вышли из учётки, пока читалось, — очередь прежнего сотрудника не возвращается и не отправляется
+  if (own !== account) return queue || [];
+  if (!queue) queue = saved;
   return queue;
 };
 
@@ -180,10 +206,16 @@ const dropFile = (uri) => {
   }
 };
 
-const send = (item) => {
+const send = async (item) => {
   const offline = sentOffline(item);
-  if (item.kind === 'save') return reportsAPI.save(item.taskId, { ...item.body, client_uuid: item.clientUuid, offline });
-  return reportsAPI.addPhoto(item.taskId, item.file, { client_uuid: item.uuid, offline });
+  sending = item.uuid;
+  notify();
+  try {
+    if (item.kind === 'save') return await reportsAPI.save(item.taskId, { ...item.body, client_uuid: item.clientUuid, offline });
+    return await reportsAPI.addPhoto(item.taskId, item.file, { client_uuid: item.uuid, offline });
+  } finally {
+    sending = null;
+  }
 };
 
 const finish = (item, data, error = null) => {
@@ -225,16 +257,22 @@ export const flushReports = async () => {
   if (flushing) return;
   flushing = true;
   let serverFailed = false;
+  const own = account;
   try {
     await load();
+    if (own !== account) return;
     const postponed = new Set();
     for (const item of [...queue]) {
       const key = `${item.staffId}:${item.taskId}`;
-      // Фото — после изменения отчёта того же задания: без отчёта его некуда прикрепить
-      if (item.failed || postponed.has(key)) continue;
+      // Фото — после изменения отчёта того же задания: без отчёта его некуда прикрепить. Удалённое за время прохода
+      // (и заменённое следующим сохранением) не отправляется
+      if (item.failed || postponed.has(key) || !queue.some((entry) => entry.uuid === item.uuid)) continue;
       try {
-        finish(item, await send(item));
+        const data = await send(item);
+        if (own !== account) return;
+        finish(item, data);
       } catch (error) {
+        if (own !== account) return;
         const offline = isOfflineError(error);
         const action = outboxFailure(error?.response?.status, offline);
         if (action === 'stop') {
@@ -244,11 +282,13 @@ export const flushReports = async () => {
             queue = next;
             persist();
           }
+          notify();
           break;
         }
         if (action === 'skip') {
           postponed.add(key);
           serverFailed = true;
+          notify();
           continue;
         }
         refuse(item, getUserFacingError(error, 'Не принято'), error?.response?.data?.reason);
@@ -266,15 +306,18 @@ export const flushReports = async () => {
  *
  * @returns {Promise<{data?: object, queued?: boolean}>}
  */
-export const submitReport = async ({ staffId, taskId, date, body, clientUuid }) => {
+export const submitReport = async ({ staffId, taskId, date, body, clientUuid, owner = account }) => {
   await load();
+  if (owner !== account) throw new Error('Выход из учётки');
   try {
     const data = await reportsAPI.save(taskId, { ...body, client_uuid: clientUuid });
-    saveReportScreen(staffId, taskId, data);
-    settleRefused(staffId, taskId);
+    if (owner === account) {
+      saveReportScreen(staffId, taskId, data);
+      settleRefused(staffId, taskId);
+    }
     return { data };
   } catch (error) {
-    if (!isOfflineError(error)) throw error;
+    if (!isOfflineError(error) || owner !== account) throw error;
     const previous = queue.find((item) => item.kind === 'save' && Number(item.taskId) === Number(taskId) && Number(item.staffId) === Number(staffId));
     // Отправка, ожидающая связи, не отменяется следующим сохранением; непринятая — не наследуется
     const merged = previous?.body?.submit && !previous.failed ? { ...body, submit: true } : body;
@@ -287,9 +330,10 @@ export const submitReport = async ({ staffId, taskId, date, body, clientUuid }) 
   }
 };
 
-/** Фото в очередь: копия в папке приложения, выгрузка сразу или при появлении связи */
-export const queuePhoto = async ({ staffId, taskId, date, asset }) => {
+/** Фото в очередь: копия в папке приложения, выгрузка сразу или при появлении связи. После выхода из учётки — ничего */
+export const queuePhoto = async ({ staffId, taskId, date, asset, owner = account }) => {
   await load();
+  if (owner !== account) return null;
   const uuid = newUuid();
   const target = new File(photoDir(), `${uuid}.jpg`);
   new File(asset.uri).copy(target);
@@ -301,11 +345,11 @@ export const queuePhoto = async ({ staffId, taskId, date, asset }) => {
   return item;
 };
 
-/** Убрать неотправленное фото из очереди */
+/** Убрать неотправленное фото из очереди (кроме выгружаемого сейчас) */
 export const cancelPhoto = async (uuid) => {
   await load();
   const item = queue.find((entry) => entry.uuid === uuid);
-  if (!item) return;
+  if (!item || uuid === sending) return;
   queue = queue.filter((entry) => entry.uuid !== uuid);
   persist();
   notify();
@@ -316,7 +360,7 @@ export const usePendingReports = (staffId, taskId) => {
   const [items, setItems] = useState(queue || []);
   useEffect(() => {
     queueListeners.add(setItems);
-    load().then(() => setItems(queue));
+    load().then(notify);
     return () => queueListeners.delete(setItems);
   }, []);
   return items.filter((item) => Number(item.staffId) === Number(staffId) && Number(item.taskId) === Number(taskId));
@@ -356,8 +400,10 @@ const setDue = (items) => {
 };
 
 export const loadDueReports = async (staffId) => {
+  const own = account;
   try {
     const items = (await reportsAPI.due()).items || [];
+    if (own !== account) return;
     setDue(items);
     AsyncStorage.setItem(DUE_KEY, JSON.stringify({ staffId, items })).catch(() => {});
   } catch {
@@ -384,6 +430,7 @@ export const useDueReports = () => {
 
 /** Выход из учётки: очередь, кэш и фото прежнего сотрудника не должны остаться */
 export const clearReportsState = async () => {
+  account += 1;
   clearTimeout(retryTimer);
   (queue || []).forEach((item) => item.kind === 'photo' && dropFile(item.file.uri));
   queue = [];

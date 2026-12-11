@@ -15,13 +15,13 @@ import { PickerSheet } from '../Tasks/PickerSheet';
 import { emitTasksChanged, subscribeAccessChanged, useProductionMe, useToday } from '../../services/production';
 import { prepareMediaForUpload } from '../../services/mediaPrepare';
 import {
-  cachedReport, cancelPhoto, loadWorkTypes, queuePhoto, reportClientUuid, reportsAPI, saveReportScreen, submitReport,
-  subscribeReportResult, usePendingReports,
+  cachedReport, cancelPhoto, loadWorkTypes, queuePhoto, reportClientUuid, reportsAccount, reportsAPI, saveReportScreen,
+  submitReport, subscribeReportResult, usePendingReports,
 } from '../../services/reports';
 import {
-  checkRow, decisionButtons, describeReportEntry, keepsReportInput, MAX_REPORT_PHOTOS, percentText, photosLeft, reportBody,
-  reportMode, reportPeople, reportStatusTitle, rowPlanText, rowsFrom, rowWarning, scaleText, staleReportReply, validateReport,
-  workSections,
+  checkRow, decisionButtons, describeReportEntry, keepRowsInput, keepsInputOnReply, keepsReportInput, MAX_REPORT_PHOTOS,
+  photoRemovable, photosLeft, queuedAfterReply, reportBody, reportFields, reportMode, reportPeople, reportStatusTitle,
+  rowPlanText, rowsFrom, rowWarning, scaleText, staleReportReply, validateReport, workSections,
 } from '../../utils/reports';
 import { dayLabelWithDate, executorTitle, formatQuantity, formatReadiness, formatStamp, isOfflineError, shortName, vehicleTitle } from '../../utils/tasks';
 import { resolveMediaUri } from '../../utils/mediaUri';
@@ -44,6 +44,11 @@ export default function ReportScreen({ navigation, route }) {
   const pendingPhotos = pending.filter((item) => item.kind === 'photo');
   // Не принято сервером (П-ФК-44): заполненное остаётся на устройстве, причина — в строке статуса
   const refused = pending.find((item) => item.failed);
+  // Ответ сервера и очереди приходит позже отрисовки: неотправленное своё — на момент ответа
+  const pendingSaveRef = useRef(null);
+  pendingSaveRef.current = pendingSave;
+  // Учётка, в которой открыт экран: ответ, пришедший после выхода из неё, ничего не записывает
+  const owner = useRef(reportsAccount()).current;
 
   const [data, setData] = useState(null);
   const [state, setState] = useState('loading');
@@ -59,6 +64,8 @@ export default function ReportScreen({ navigation, route }) {
   const [viewer, setViewer] = useState(null);
   const dataRef = useRef(null);
   dataRef.current = data;
+  // Поля правили после того, как они заполнены из отчёта
+  const typed = useRef(false);
 
   const report = data?.report || null;
   const context = data?.context || {};
@@ -69,23 +76,10 @@ export default function ReportScreen({ navigation, route }) {
 
   /** Поля из отчёта; неотправленное своё — поверх (без связи открывается то, что заполнили) */
   const fill = useCallback((next, queued) => {
-    const nextMode = reportMode(next.report, next.abilities);
-    const base = rowsFrom(next.report, task, nextMode);
-    const body = queued?.body;
-    const prefill = next.report ? null : next.context?.readiness;
-    if (body && (nextMode === 'create' || nextMode === 'edit')) {
-      const names = new Map([...base, ...(next.context?.plan || [])].map((row) => [Number(row.work_type_id), row]));
-      setRows(body.items.map((item) => ({ ...(names.get(Number(item.work_type_id)) || {}), work_type_id: item.work_type_id, quantity: item.quantity === null ? '' : String(item.quantity).replace('.', ',') })));
-      setForm({ text: body.text || '', taskPercent: percentText(body.task_percent), objectPercent: percentText(body.object_percent) });
-      return;
-    }
-    setRows(base);
-    const pick = (percent) => (nextMode === 'approve' || nextMode === 'correct' ? percent?.approved ?? percent?.declared : percent?.declared);
-    setForm({
-      text: next.report?.text || '',
-      taskPercent: percentText(next.report ? pick(next.report.task_percent) : null),
-      objectPercent: percentText(next.report ? pick(next.report.object_percent) : prefill),
-    });
+    typed.current = false;
+    const fields = reportFields(next, task, queued);
+    setRows(fields.rows);
+    setForm(fields.form);
   }, [task]);
 
   const apply = useCallback((next, queued = null) => {
@@ -94,15 +88,31 @@ export default function ReportScreen({ navigation, route }) {
     setEditing(false);
   }, [fill]);
 
+  /**
+   * Ответ на своё фото или изменение из очереди (item): отчёт и фото — из ответа, несохранённое в полях и правка
+   * согласованного остаются (ИС-ФК-01, П-ФК-13, ИС-ФК-05); не правили — поля из ответа, неотправленное своё поверх
+   */
+  const applyReply = useCallback((next, item = null) => {
+    const queued = queuedAfterReply(pendingSaveRef.current, item);
+    if (!keepsInputOnReply(dataRef.current, next)) {
+      apply(next, queued);
+      return;
+    }
+    dataRef.current = next;
+    setData(next);
+    if (typed.current) setRows((list) => keepRowsInput(list, rowsFrom(next.report, task, reportMode(next.report, next.abilities))));
+    else fill(next, queued);
+  }, [apply, fill, task]);
+
   // quiet — права изменились в ERP: введённое не сбрасывается, без связи остаётся показанное
   const load = useCallback(async (quiet = false) => {
     try {
       const next = await reportsAPI.show(taskId);
       if (quiet && staleReportReply(dataRef.current, next)) return;
       if (quiet && keepsReportInput(dataRef.current, next)) setData(next);
-      else apply(next, pendingSave);
+      else apply(next, pendingSaveRef.current);
       setState('ready');
-      if (staffId) saveReportScreen(staffId, taskId, next);
+      if (staffId) saveReportScreen(staffId, taskId, next, owner);
     } catch (error) {
       if (error?.response?.status === 404) {
         // Задание удалено или доступа больше нет — отчёт с экрана убирается
@@ -112,11 +122,10 @@ export default function ReportScreen({ navigation, route }) {
       }
       if (quiet) return;
       const saved = staffId ? await cachedReport(staffId, taskId) : null;
-      if (saved) apply(saved, pendingSave);
+      if (saved) apply(saved, pendingSaveRef.current);
       setState(saved ? 'offline' : 'failed');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskId, staffId, apply]);
+  }, [taskId, staffId, apply, owner]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
   // Права или состав бригад изменились в ERP — действия по новым правам сразу (П-ПР-24)
@@ -125,9 +134,9 @@ export default function ReportScreen({ navigation, route }) {
   // Очередь отправила своё — показать ответ сервера
   useEffect(() => subscribeReportResult((item, result, error) => {
     if (Number(item.taskId) !== Number(taskId)) return;
-    if (result) apply(result);
+    if (result) applyReply(result, item);
     if (error) Toast.show({ type: 'error', text1: item.kind === 'photo' ? 'Фото не принято' : 'Отчёт не принят', text2: error, position: 'top' });
-  }), [taskId, apply]);
+  }), [taskId, applyReply]);
 
   const buttons = decisionButtons({ report, mode, abilities, rows, context });
   const offline = state === 'offline';
@@ -153,7 +162,7 @@ export default function ReportScreen({ navigation, route }) {
     try {
       const extra = report ? {} : { object_percent_prefilled: context.readiness ?? null };
       const result = await submitReport({
-        staffId, taskId, date: task?.date, body: { ...body(), ...extra, submit }, clientUuid: await reportClientUuid(staffId, taskId),
+        staffId, taskId, date: task?.date, body: { ...body(), ...extra, submit }, clientUuid: await reportClientUuid(staffId, taskId), owner,
       });
       if (result.data) {
         apply(result.data);
@@ -191,7 +200,7 @@ export default function ReportScreen({ navigation, route }) {
         result = await reportsAPI.approve(taskId, { revision: created.report.revision, ...body() });
       }
       apply(result);
-      saveReportScreen(staffId, taskId, result);
+      saveReportScreen(staffId, taskId, result, owner);
       emitTasksChanged([task?.date]);
       setRejecting(null);
       Toast.show({ type: 'success', text1: { reject: 'Отчёт отклонён', correct: 'Отчёт изменён' }[kind] || 'Отчёт согласован', position: 'top' });
@@ -213,11 +222,22 @@ export default function ReportScreen({ navigation, route }) {
 
   // ---- Позиции и фото ----
 
-  const setQuantity = (id, quantity) => setRows((list) => list.map((row) => (Number(row.work_type_id) === Number(id) ? { ...row, quantity } : row)));
-  const removeRow = (id) => setRows((list) => list.filter((row) => Number(row.work_type_id) !== Number(id)));
+  const setQuantity = (id, quantity) => {
+    typed.current = true;
+    setRows((list) => list.map((row) => (Number(row.work_type_id) === Number(id) ? { ...row, quantity } : row)));
+  };
+  const removeRow = (id) => {
+    typed.current = true;
+    setRows((list) => list.filter((row) => Number(row.work_type_id) !== Number(id)));
+  };
   const addRow = (item) => {
     setPicker(false);
+    typed.current = true;
     setRows((list) => [...list, { ...item.work, declared: null, approved: null, quantity: '' }]);
+  };
+  const setField = (key, value) => {
+    typed.current = true;
+    setForm((f) => ({ ...f, [key]: value }));
   };
   const sections = useMemo(
     () => workSections(context, catalog, rows, approving ? abilities.approve_off_plan : abilities.declare_off_plan),
@@ -241,13 +261,13 @@ export default function ReportScreen({ navigation, route }) {
       if (!report && !pendingSave) {
         const created = await submitReport({
           staffId, taskId, date: task?.date, body: { ...body(), object_percent_prefilled: context.readiness ?? null, submit: false },
-          clientUuid: await reportClientUuid(staffId, taskId),
+          clientUuid: await reportClientUuid(staffId, taskId), owner,
         });
         if (created.data) apply(created.data);
       }
       const prepared = await prepareMediaForUpload(assets);
       for (const asset of prepared) {
-        await queuePhoto({ staffId, taskId, date: task?.date, asset });
+        await queuePhoto({ staffId, taskId, date: task?.date, asset, owner });
       }
     } catch (error) {
       fail('Фото не добавлено', error);
@@ -256,7 +276,7 @@ export default function ReportScreen({ navigation, route }) {
 
   const photos = [
     ...(report?.photos || []).map((photo) => ({ key: `s${photo.id}`, id: photo.id, uri: resolveMediaUri(photo.url) })),
-    ...pendingPhotos.map((item) => ({ key: item.uuid, uuid: item.uuid, uri: item.file.uri, pending: true, failed: !!item.failed })),
+    ...pendingPhotos.map((item) => ({ key: item.uuid, uuid: item.uuid, uri: item.file.uri, pending: true, failed: !!item.failed, sending: !!item.sending })),
   ];
 
   const removePhoto = async (photo) => {
@@ -267,7 +287,7 @@ export default function ReportScreen({ navigation, route }) {
     }
     setBusy('photo');
     try {
-      apply(await reportsAPI.removePhoto(taskId, photo.id));
+      applyReply(await reportsAPI.removePhoto(taskId, photo.id));
     } catch (error) {
       fail('Фото не удалено', error);
     } finally {
@@ -429,7 +449,7 @@ export default function ReportScreen({ navigation, route }) {
             <TextInput
               style={s.textInput}
               value={form.text}
-              onChangeText={(text) => setForm((f) => ({ ...f, text }))}
+              onChangeText={(text) => setField('text', text)}
               multiline
               accessibilityLabel="Пояснение"
             />
@@ -445,7 +465,7 @@ export default function ReportScreen({ navigation, route }) {
             title="Выполнение задания"
             editable={editable}
             value={form.taskPercent}
-            onChange={(taskPercent) => setForm((f) => ({ ...f, taskPercent }))}
+            onChange={(taskPercent) => setField('taskPercent', taskPercent)}
             shown={shownPercent(report, 'task_percent', editable, approving)}
           />
           <PercentRow
@@ -454,7 +474,7 @@ export default function ReportScreen({ navigation, route }) {
             title="Готовность объекта"
             editable={editable}
             value={form.objectPercent}
-            onChange={(objectPercent) => setForm((f) => ({ ...f, objectPercent }))}
+            onChange={(objectPercent) => setField('objectPercent', objectPercent)}
             shown={shownPercent(report, 'object_percent', editable, approving)}
             hint={showNow ? `Готовность объекта сейчас: ${formatReadiness(objectNow) || 'не задана'}` : null}
           />
@@ -519,7 +539,7 @@ export default function ReportScreen({ navigation, route }) {
           <ViewerHeader
             title={photos.length > 1 ? `${imageIndex + 1} из ${photos.length}` : ''}
             onClose={() => setViewer(null)}
-            actions={canPhotos && !offline ? [{ key: 'delete', icon: 'trash-outline', label: 'Удалить фото', onPress: () => removePhoto(photos[imageIndex]) }] : []}
+            actions={photoRemovable(photos[imageIndex], canPhotos, offline) ? [{ key: 'delete', icon: 'trash-outline', label: 'Удалить фото', onPress: () => removePhoto(photos[imageIndex]) }] : []}
           />
         )}
       />

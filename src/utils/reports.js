@@ -67,6 +67,32 @@ export const rowsFrom = (report, task, mode) => {
 };
 
 /**
+ * Поля экрана из отчёта; неотправленное своё из очереди (и не принятое сервером) — поверх, если пользователь снова
+ * автор: открывается то, что заполнили (П-ФК-44; Журнал, этап 5, п. 7)
+ */
+export const reportFields = (next, task, queued) => {
+  const mode = reportMode(next.report, next.abilities);
+  const base = rowsFrom(next.report, task, mode);
+  const body = queued?.body;
+  if (body && (mode === 'create' || mode === 'edit')) {
+    const names = new Map([...base, ...(next.context?.plan || [])].map((row) => [Number(row.work_type_id), row]));
+    return {
+      rows: body.items.map((item) => ({ ...(names.get(Number(item.work_type_id)) || {}), work_type_id: item.work_type_id, quantity: item.quantity === null ? '' : String(item.quantity).replace('.', ',') })),
+      form: { text: body.text || '', taskPercent: percentText(body.task_percent), objectPercent: percentText(body.object_percent) },
+    };
+  }
+  const pick = (percent) => (mode === 'approve' || mode === 'correct' ? percent?.approved ?? percent?.declared : percent?.declared);
+  return {
+    rows: base,
+    form: {
+      text: next.report?.text || '',
+      taskPercent: percentText(next.report ? pick(next.report.task_percent) : null),
+      objectPercent: percentText(next.report ? pick(next.report.object_percent) : next.context?.readiness),
+    },
+  };
+};
+
+/**
  * Проверка позиции по плану объекта и согласованному (П-ФК-20, П-ФК-21): превышение и работа вне плана; у объекта
  * без плана не проверяется (П-ФК-04). approving — права согласовать (12, 14), иначе заявить (11, 13).
  */
@@ -149,6 +175,35 @@ export const keepsReportInput = (prev, next) => !!prev
 export const staleReportReply = (prev, next) => !!prev?.report && !!next?.report
   && (next.report.revision ?? 0) < (prev.report.revision ?? 0);
 
+/**
+ * Ответ на своё фото или на изменение из очереди, пока в полях может быть несохранённое (ИС-ФК-01, П-ФК-13, ИС-ФК-05):
+ * введённое и правка согласованного остаются, отчёт и фото — из ответа. Автор правит свой отчёт (и после создания
+ * черновика из очереди): другие меняют его только решением, а оно меняет режим. Согласующий и правка согласованного —
+ * если после показанной редакции в отчёте только это действие; иначе поля заново из отчёта (согласующий не согласует
+ * редакцию, которой не видел). Новое фото и удаление фото — ровно одна редакция; повтор выгрузки, на который сервер
+ * вернул принятое раньше (photo_id), редакцию не меняет — только если это фото уже показано
+ */
+export const keepsInputOnReply = (prev, next) => {
+  if (!prev || !next?.report) return false;
+  const was = reportMode(prev.report, prev.abilities);
+  const now = reportMode(next.report, next.abilities);
+  if (now === 'edit') return was === 'edit' || was === 'create';
+  if (now !== was || (now !== 'approve' && now !== 'correct')) return false;
+  const step = (next.report.revision ?? 0) - (prev.report?.revision ?? 0);
+  const shown = next.photo_id !== undefined && next.photo_id !== null
+    && (prev.report?.photos || []).some((photo) => Number(photo.id) === Number(next.photo_id));
+  return step === (shown ? 0 : 1);
+};
+
+/** Неотправленное своё для полей после ответа очереди: сохранение, на которое пришёл ответ, уже в отчёте */
+export const queuedAfterReply = (pendingSave, item) => (pendingSave && pendingSave.uuid !== item?.uuid ? pendingSave : null);
+
+/** Введённое поверх строк из ответа: свои количества и состав строк, остальное (заявлено, кем изменено) — из отчёта */
+export const keepRowsInput = (rows, base) => {
+  const fresh = new Map(base.map((row) => [Number(row.work_type_id), row]));
+  return rows.map((row) => ({ ...(fresh.get(Number(row.work_type_id)) || row), quantity: row.quantity }));
+};
+
 /** Тело запроса: позиции и проценты из полей */
 export const reportBody = (rows, form) => ({
   text: form.text?.trim() ? form.text : null,
@@ -223,6 +278,14 @@ export const reportPeople = (report) => {
 /** Фото в отчёте — не больше 30, как на сервере (report-rules.ts, MAX_REPORT_PHOTOS) */
 export const MAX_REPORT_PHOTOS = 30;
 
+/**
+ * Можно ли удалить фото: ждущее отправки (и не принятое сервером) убирается из очереди на телефоне — в любом режиме и
+ * без связи (П-ФК-44), кроме выгружаемого сейчас (сервер может его уже принять); принятое сервером — по праву менять
+ * фото и при связи
+ */
+export const photoRemovable = (photo, canPhotos, offline) => !!photo
+  && (photo.pending ? !photo.sending : canPhotos && !offline);
+
 /** Сколько фото ещё можно добавить: принятые сервером и ждущие в очереди считаются вместе */
 export const photosLeft = (report, pending) => Math.max(
   0,
@@ -280,7 +343,8 @@ export const describeReportEntry = (entry) => {
 
 /**
  * Для каких заданий заранее сохранить экран отчёта, пока есть связь (п. 9.1, правило 1; раздел 12, п. 19): свои задания
- * дня — исполнитель (своя бригада или лично) или создатель — без согласованного отчёта, и «Нет отчёта»
+ * дня — исполнитель (своя бригада или лично) или создатель — без согласованного отчёта, и «Нет отчёта». Задания дня —
+ * первыми: за раз сохраняется не больше 10, и накопившиеся «Нет отчёта» не должны их отодвигать
  */
 export const reportPrefetchIds = (tasks, me, due = []) => {
   const staffId = Number(me?.staff?.id);
@@ -289,7 +353,7 @@ export const reportPrefetchIds = (tasks, me, due = []) => {
     ? brigades.has(Number(task.executor.brigade_id))
     : Number(task.executor?.staff_id) === staffId);
   const today = (tasks || []).filter((task) => own(task) && task.report?.status !== 'approved');
-  return [...new Set([...(due || []), ...today].map((task) => Number(task.id)).filter(Boolean))];
+  return [...new Set([...today, ...(due || [])].map((task) => Number(task.id)).filter(Boolean))];
 };
 
 /** Запись истории выполнения объекта (П-ФК-34) */
