@@ -7,7 +7,7 @@ import Slider from '@react-native-community/slider';
 import Toast from 'react-native-toast-message';
 import { useAudioPlayerContext } from '../../../contexts/AudioPlayerContext';
 import { isCallAudioActive } from '../../../services/callAudioState';
-import { releaseAudioSession } from '../../../services/voicePlayer';
+import { isVoiceRecording, releaseAudioSession } from '../../../services/voicePlayer';
 import { useTheme, useThemedStyles } from '../../../theme';
 
 // Форматирование времени в формат mm:ss
@@ -52,18 +52,26 @@ export const AudioPlayer = ({ audioUri, fileName }) => {
   // КРИТИЧНО: expo-audio выгружает файл сразу после загрузки
   // Поэтому запускаем воспроизведение сразу, чтобы файл не выгрузился
   // Во время звонка не трогаем: pause() на iOS выключает аудиосессию вместе со звуком разговора,
-  // а play() при занятой CallKit сессии бросает исключение
+  // а play() при занятой CallKit сессии бросает исключение. Во время записи голосового (новое сообщение пришло
+  // в ленту, пока пишут следующее) — без звука, иначе он попал бы в запись; сессию iPhone во время записи
+  // releaseAudioSession не отпускает
   React.useEffect(() => {
     if (isCallAudioActive()) return undefined;
+    const silent = isVoiceRecording();
     try {
+      if (silent) player.muted = true;
       player.play();
     } catch {
+      try {
+        if (silent) player.muted = false;
+      } catch {}
       return undefined;
     }
     // Через 100ms ставим на паузу (файл останется загруженным)
     const timer = setTimeout(() => {
       try {
         player.pause();
+        if (silent) player.muted = false;
       } catch {}
       releaseAudioSession();
     }, 100);
@@ -100,6 +108,8 @@ export const AudioPlayer = ({ audioUri, fileName }) => {
         });
         return;
       }
+      // Идёт запись голосового: смена режима аудиосессии остановила бы её
+      if (isVoiceRecording()) return;
       // Перед началом воспроизведения регистрируем плеер (остановит остальные)
       registerPlayer(player, audioUri);
       // Голосовое слышно и при выключенном звуке iPhone (звук отправки мог включить «тихий» режим)

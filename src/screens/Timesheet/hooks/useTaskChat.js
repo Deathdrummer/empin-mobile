@@ -126,7 +126,7 @@ export const useTaskChat = (meStaffId) => {
       setEditingComment(null);
       load(expandedTask);
     } catch (error) {
-      showError('Не удалось изменить', error, 'Изменить сообщение можно при связи');
+      showError('Не удалось изменить', error, 'Нет связи');
     } finally {
       setUpdatingComment(false);
     }
@@ -141,7 +141,7 @@ export const useTaskChat = (meStaffId) => {
       await taskChatAPI.remove(expandedTask, commentId);
       load(expandedTask);
     } catch (error) {
-      showError('Не удалось удалить', error, 'Удалить сообщение можно при связи');
+      showError('Не удалось удалить', error, 'Нет связи');
     } finally {
       setDeletingComment(null);
     }
@@ -153,7 +153,7 @@ export const useTaskChat = (meStaffId) => {
       await taskChatAPI.react(expandedTask, commentId, emoji);
       load(expandedTask);
     } catch (error) {
-      showError('Реакция не поставлена', error, 'Реакции — при связи');
+      showError('Реакция не поставлена', error, 'Нет связи');
     }
   };
 

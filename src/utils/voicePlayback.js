@@ -182,8 +182,18 @@ export const pendingSeekReady = (os, statusLoaded, playerLoaded) => (os === 'ios
 
 /**
  * iPhone: аудиосессию после паузы, конца или «✕» отпускаем сами (музыка других приложений продолжается) — если
- * ничего не звучит и не идёт звонок. Плееры для этого созданы с keepAudioSessionActive: иначе их pause() через
- * 0,1 с выключал бы сессию и уже начавшейся записи, и разговора. Android сессию так не держит
+ * ничего не звучит, не идёт запись голосового и звонок. Плееры для этого созданы с keepAudioSessionActive: иначе
+ * их pause() через 0,1 с выключал бы сессию и уже начавшейся записи, и разговора. Выключение сессии во время
+ * записи остановило бы и её. Android сессию так не держит
  */
-export const canReleaseAudioSession = ({ os, inCall, voicePlaying, externalPlaying }) => os === 'ios'
-  && !inCall && !voicePlaying && !externalPlaying;
+export const canReleaseAudioSession = ({ os, inCall, voicePlaying, externalPlaying, recording }) => os === 'ios'
+  && !inCall && !voicePlaying && !externalPlaying && !recording;
+
+/** Идёт ли запись у какого-нибудь из рекордеров голосовых (освобождённый рекордер бросает исключение — не идёт) */
+export const anyRecording = (recorders) => [...(recorders || [])].some((recorder) => {
+  try {
+    return Boolean(recorder?.isRecording);
+  } catch {
+    return false;
+  }
+});

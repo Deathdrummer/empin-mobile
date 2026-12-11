@@ -25,7 +25,7 @@ import { formatDuration, fullName, shortName } from '../../utils/chatFormat';
 import { AttachmentSheet, takePhoto } from './AttachmentSheet';
 import { Avatar } from './Avatar';
 import { GlassView } from '../ui/GlassView';
-import { pauseVoice } from '../../services/voicePlayer';
+import { pauseVoice, registerVoiceRecorder } from '../../services/voicePlayer';
 
 // Подложка элемента в «плавающем» режиме — отдельное стекло (как в Telegram), иначе обычный View
 const GlassSurface = (props) => <GlassView lite {...props} />;
@@ -98,6 +98,8 @@ export const Composer = ({
   const [interrupted, setInterrupted] = useState(false);
   // Замер громкости — для «волны» голосового и ореола вокруг микрофона
   const recorder = useAudioRecorder(RECORDING_OPTIONS);
+  // Пока идёт запись, плееры не отпускают аудиосессию iPhone и звук отправки молчит — иначе запись оборвалась бы
+  useEffect(() => registerVoiceRecorder(recorder), [recorder]);
   const levelsRef = useRef([]);
   const level = useRef(new Animated.Value(0)).current;
   const lastTypingRef = useRef(0);

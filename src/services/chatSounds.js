@@ -17,10 +17,15 @@ let sentPlayer = null;
 // Играет ли сейчас голосовое (общий плеер сообщает сам — без взаимного импорта). Свойство объекта, а не
 // переменная с функцией: в сборке Android чтение только в ветке iOS выпадает, и Metro удаляет такую переменную
 // вместе с объявлением, оставляя присваивание (ReferenceError при запуске)
-const voice = { isPlaying: () => false };
+const voice = { isPlaying: () => false, isRecording: () => false };
 
 export const setVoicePlayingCheck = (check) => {
   voice.isPlaying = check;
+};
+
+/** Идёт ли запись голосового (сообщает общий плеер) */
+export const setVoiceRecordingCheck = (check) => {
+  voice.isRecording = check;
 };
 
 const ensurePlayer = () => {
@@ -53,7 +58,8 @@ export const prepareMediaPlayback = () =>
   setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false }).catch(() => {});
 
 export const playMessageSent = async () => {
-  if (!enabled || isCallAudioActive()) return;
+  // Во время записи голосового не играет: звук попал бы в запись, а смена режима на iPhone остановила бы её
+  if (!enabled || isCallAudioActive() || voice.isRecording()) return;
   try {
     // iOS: «тихий» режим (ambient) — переключатель звука на корпусе глушит звук отправки,
     // а музыка из других приложений не останавливается. Пока играет голосовое, режим не трогаем:

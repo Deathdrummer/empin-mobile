@@ -54,12 +54,11 @@ export const Dialog = ({ visible, onClose, icon, title, message, children, butto
   );
 };
 
-/** Кнопка диалога: secondary — нейтральная, primary — акцентная, danger — удаление и отклонение, success — согласование,
- * plain — без подложки («Отмена» под кнопками столбиком) */
+/** Кнопка диалога: secondary — нейтральная, primary — акцентная, danger — удаление и отклонение, success — согласование */
 export const DialogButton = ({ title, onPress, variant = 'secondary', disabled = false, loading = false }) => {
   const s = useThemedStyles(makeStyles);
   const vertical = useContext(VerticalButtons);
-  const textStyle = variant === 'secondary' || variant === 'plain' ? s.secondaryText : s.filledText;
+  const textStyle = variant === 'secondary' ? s.secondaryText : s.filledText;
   return (
     <TouchableOpacity
       style={[s.button, vertical && s.buttonVertical, s[variant], disabled && !loading && s.disabled]}
@@ -67,6 +66,8 @@ export const DialogButton = ({ title, onPress, variant = 'secondary', disabled =
       disabled={disabled || loading}
       activeOpacity={0.75}
       accessibilityRole="button"
+      // Подпись явно: без неё Android после загрузки оставлял кнопке описание «busy» вместо названия
+      accessibilityLabel={title}
       accessibilityState={{ disabled: disabled || loading, busy: loading }}
     >
       {loading ? (
@@ -150,9 +151,6 @@ const makeStyles = (theme) => StyleSheet.create({
   },
   danger: {
     backgroundColor: theme.danger,
-  },
-  plain: {
-    backgroundColor: 'transparent',
   },
   // Согласование отчёта (решение пользователя 19.11.2026: «Согласовать» — зелёная)
   success: {

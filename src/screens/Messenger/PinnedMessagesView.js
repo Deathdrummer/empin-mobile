@@ -15,6 +15,8 @@ import {
   PINNED_LIMIT,
   buildPinnedRows,
   knownAfterEvent,
+  knownWithReactions,
+  loadPinnedIds,
   pickMessage,
   pinnedIdsAfterResync,
   pinnedIdsToLoad,
@@ -70,6 +72,12 @@ export default function PinnedMessagesView({
   menuMessageId,
   // Снятая мной последняя такая реакция (рассыпается, как в ленте)
   dust,
+  // Мои реакции на закреплённом не из ленты: { id, reactions } — сразу и по ответу сервера
+  ownReactions,
+  // Сообщение с сервера (событие, загрузка): пока летит мой запрос реакции, мои намерения поверх — как в ленте
+  keepReactions,
+  // Сюда — загруженные сообщения: реакции на закреплённом не из ленты экран чата считает от них
+  loadedRef,
   onOpen,
   onLongPress,
   onReactionPress,
@@ -90,6 +98,10 @@ export default function PinnedMessagesView({
   const [known, setKnown] = useState({});
   const knownRef = useRef(known);
   knownRef.current = known;
+  if (loadedRef) loadedRef.current = known;
+  const keepRef = useRef(keepReactions);
+  keepRef.current = keepReactions;
+  const keep = useCallback((message) => (message && keepRef.current ? keepRef.current(message) : message), []);
   const staleRef = useRef(new Set());
   const loadingRef = useRef(new Set());
   const [reload, setReload] = useState(0);
@@ -98,9 +110,12 @@ export default function PinnedMessagesView({
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
+    if (loadedRef) loadedRef.current = knownRef.current;
     return () => {
       mountedRef.current = false;
+      if (loadedRef) loadedRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Новые закреплённые и изменённые — по одному запросу на сообщение; уже загруженные заново не запрашиваются
@@ -109,20 +124,23 @@ export default function PinnedMessagesView({
     if (!targets.length) return;
     setError(null);
     const batch = { failed: false };
-    targets.forEach(async (id) => {
-      loadingRef.current.add(id);
-      staleRef.current.delete(id);
-      try {
-        const page = await messengerAPI.getMessagesPage(chatId, { limit: 2, aroundId: id });
-        if (mountedRef.current) setKnown((current) => ({ ...current, [id]: pickMessage(page, id) }));
-      } catch (loadError) {
+    loadPinnedIds(targets, {
+      loading: loadingRef.current,
+      stale: staleRef.current,
+      load: (id) => messengerAPI.getMessagesPage(chatId, { limit: 2, aroundId: id }),
+      onLoaded: (id, page) => {
+        if (mountedRef.current) setKnown((current) => ({ ...current, [id]: keep(pickMessage(page, id)) }));
+      },
+      onError: (loadError) => {
         if (mountedRef.current && !batch.failed) {
           batch.failed = true;
           setError(loadError);
         }
-      } finally {
-        loadingRef.current.delete(id);
-      }
+      },
+      // Пока грузилось, пришла правка или связь восстановилась — загрузить ещё раз (ответ мог её не застать)
+      again: () => {
+        if (mountedRef.current) setReload((value) => value + 1);
+      },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, idsKey, reload]);
@@ -144,20 +162,26 @@ export default function PinnedMessagesView({
   // после восстановления связи — загруженные заново (события за обрыв потеряны)
   useEffect(() => subscribeMessengerEvents((name, data) => {
     if (name === RESYNC_EVENT) {
-      const stale = pinnedIdsAfterResync(knownRef.current);
+      const stale = pinnedIdsAfterResync(knownRef.current, loadingRef.current);
       if (!stale.length) return;
       stale.forEach((id) => staleRef.current.add(id));
       setReload((value) => value + 1);
       return;
     }
     if (Number(data?.chat_id) !== Number(chatId)) return;
-    const { refresh } = knownAfterEvent(knownRef.current, name, data);
-    setKnown((current) => knownAfterEvent(current, name, data).known);
+    // Загружаемое сейчас — заново, когда загрузится: событие могло прийти раньше ответа
+    const { refresh } = knownAfterEvent(knownRef.current, name, data, { busy: loadingRef.current });
+    setKnown((current) => knownAfterEvent(current, name, data, { keep }).known);
     if (refresh != null) {
       staleRef.current.add(refresh);
       setReload((value) => value + 1);
     }
-  }), [chatId]);
+  }), [chatId, keep]);
+
+  // Своя реакция на сообщении не из ленты — сразу, как в ленте (событие сервера придёт позже)
+  useEffect(() => {
+    if (ownReactions) setKnown((current) => knownWithReactions(current, Number(ownReactions.id), ownReactions.reactions));
+  }, [ownReactions]);
 
   const feedById = useMemo(
     () => new Map((feedMessages || []).filter((message) => typeof message.id === 'number').map((message) => [message.id, message])),

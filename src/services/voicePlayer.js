@@ -3,11 +3,12 @@ import { Platform } from 'react-native';
 import { createAudioPlayer, setIsAudioActiveAsync } from 'expo-audio';
 import Toast from 'react-native-toast-message';
 import { isCallAudioActive, onCallAudioChange } from './callAudioState';
-import { prepareMediaPlayback, setVoicePlayingCheck } from './chatSounds';
+import { prepareMediaPlayback, setVoicePlayingCheck, setVoiceRecordingCheck } from './chatSounds';
 import { getMediaSpeed, subscribeMediaSpeeds } from './mediaSpeeds';
 import { subscribeMessengerEvents } from './messengerStore';
 import {
-  canReleaseAudioSession, isRemovedTrack, neighbour, pendingSeekReady, removedMessageIds, seekNow, stepAction, tracksOf,
+  anyRecording, canReleaseAudioSession, isRemovedTrack, neighbour, pendingSeekReady, removedMessageIds, seekNow,
+  stepAction, tracksOf,
 } from '../utils/voicePlayback';
 
 /**
@@ -41,6 +42,8 @@ let external = null;
 // iPhone: аудиосессия отпускается чуть позже паузы — сразу следом могут включить снова
 const RELEASE_SESSION_MS = 100;
 let releaseTimer = null;
+// Рекордеры голосовых (поле ввода чатов и переписки задания): пока идёт запись, сессию не отпускаем
+const recorders = new Set();
 
 const set = (patch) => {
   state = { ...state, ...patch };
@@ -153,6 +156,20 @@ const cancelSessionRelease = () => {
   releaseTimer = null;
 };
 
+/** Поле ввода с записью голосовых сообщает свой рекордер (в useEffect); возвращает отписку */
+export const registerVoiceRecorder = (recorder) => {
+  recorders.add(recorder);
+  return () => {
+    recorders.delete(recorder);
+  };
+};
+
+/**
+ * Идёт запись голосового: выключение аудиосессии iPhone или смена её режима остановили бы запись, а звук
+ * голосового попал бы в неё
+ */
+export const isVoiceRecording = () => anyRecording(recorders);
+
 /**
  * iPhone: отпустить аудиосессию после паузы, конца или «✕» (музыка других приложений продолжается), если за
  * это время ничего не включили. Плеер табеля зовёт то же после своей паузы
@@ -167,6 +184,7 @@ export const releaseAudioSession = () => {
       inCall: isCallAudioActive(),
       voicePlaying: Boolean(state.playing || (player && playerPlaying())),
       externalPlaying: externalPlaying(),
+      recording: isVoiceRecording(),
     });
     if (free) setIsAudioActiveAsync(false).catch(() => {});
   }, RELEASE_SESSION_MS);
@@ -217,6 +235,8 @@ export const playVoice = async (track, from) => {
     Toast.show({ type: 'info', text1: 'Идёт звонок', position: 'top', visibilityTime: 2500 });
     return;
   }
+  // Зафиксированная запись: звук попал бы в неё, а смена режима аудиосессии на iPhone её остановила бы
+  if (isVoiceRecording()) return;
   // Полные сведения о треке (чат, его название) — из ленты, если она их знает
   const full = playlistOf(track).find((item) => item.key === track.key) ?? track;
   const token = ++playToken;
@@ -417,5 +437,6 @@ subscribeMessengerEvents((name, data) => {
   if (ids.length) stopVoiceOf(ids, chatId);
 });
 
-// Звук отправки не переключает аудиосессию iPhone в «тихий» режим, пока играет голосовое
+// Звук отправки не переключает аудиосессию iPhone в «тихий» режим, пока играет голосовое, и молчит во время записи
 setVoicePlayingCheck(isVoicePlaying);
+setVoiceRecordingCheck(isVoiceRecording);

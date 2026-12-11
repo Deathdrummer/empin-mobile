@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Modal, Pressable, Dimensions, ActivityIndicator } from 'react-native';
-import { PreviewImage, cachedFileUri } from '../../../components/ui/CachedImage';
+import { CachedImage, PreviewImage, cachedFileUri } from '../../../components/ui/CachedImage';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import ImageViewing from 'react-native-image-viewing';
@@ -71,6 +71,9 @@ const VideoPreview = ({ uri, style, showPlayIcon }) => {
 // Компонент отдельной картинки/видео; previewUri — уменьшенная копия с сервера (оригинал — на весь экран)
 const MediaItem = ({ uri, previewUri, mimeType, onRemove, index, showControls = true, isLast = false, onPress }) => {
   const mediaIsVideo = isVideo({ uri, mimeType });
+  // Копия кадра видео не загрузилась (сервер её пересоздаёт, удалили) — кадр из самого видео
+  const [failedPreview, setFailedPreview] = React.useState(null);
+  const videoPreview = previewUri && failedPreview !== previewUri ? previewUri : null;
   return (
     <>
       <TouchableOpacity
@@ -79,9 +82,9 @@ const MediaItem = ({ uri, previewUri, mimeType, onRemove, index, showControls = 
         disabled={showControls}
         style={styles.mediaItemTouchable}
       >
-        {mediaIsVideo && previewUri ? (
+        {mediaIsVideo && videoPreview ? (
           <View style={styles.mediaImage}>
-            <PreviewImage uri={previewUri} style={styles.mediaImage} />
+            <CachedImage uri={videoPreview} style={styles.mediaImage} onError={() => setFailedPreview(videoPreview)} />
             {!showControls && (
               <View style={styles.videoPlayIcon}>
                 <MaterialCommunityIcons name="play-circle" size={32} color="rgba(255, 255, 255, 0.9)" />

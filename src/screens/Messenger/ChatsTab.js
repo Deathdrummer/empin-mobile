@@ -641,9 +641,6 @@ export default function ChatsTab({ archive: archiveMode = false }) {
               <View style={s.empty}>
                 <Ionicons name="archive-outline" size={56} color={theme.textMuted} />
                 <Text style={s.emptyTitle}>В архиве пусто</Text>
-                <Text style={s.emptyText}>
-                  Смахните чат влево в списке и нажмите «В архив». Чат со звуком вернётся, когда в нём напишут.
-                </Text>
               </View>
             )}
             ListFooterComponent={visibleChats.length ? (
@@ -764,11 +761,6 @@ export default function ChatsTab({ archive: archiveMode = false }) {
                       color={theme.textMuted}
                     />
                     <Text style={s.emptyTitle}>{emptyTitle}</Text>
-                    {folder === 'object' ? (
-                      <Text style={s.emptyText}>
-                        Объект появится здесь, когда его поставят вашей бригаде в табеле. Найти любой объект можно поиском по номеру.
-                      </Text>
-                    ) : null}
                     {folder === 'all' || folder === 'no-objects' || folder === 'direct' || folder === 'group' ? (
                       <TouchableOpacity style={s.emptyButton} onPress={() => setNewChatVisible(true)}>
                         <Text style={s.emptyButtonText}>{folder === 'group' ? 'Новая группа' : 'Новый чат'}</Text>
@@ -878,7 +870,6 @@ const styles = (theme) => StyleSheet.create({
   emptyContainer: { flexGrow: 1 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingTop: 70, paddingHorizontal: 32, gap: 12 },
   emptyTitle: { fontSize: 17, fontWeight: '600', color: theme.text, textAlign: 'center' },
-  emptyText: { fontSize: 15, color: theme.textSecondary, textAlign: 'center' },
   emptyButton: { marginTop: 4, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 20, backgroundColor: theme.accent },
   emptyButtonText: { color: theme.onAccent, fontSize: 15, fontWeight: '600' },
   footer: { textAlign: 'center', fontSize: 12, color: theme.textMuted, paddingVertical: 14, paddingHorizontal: 24 },

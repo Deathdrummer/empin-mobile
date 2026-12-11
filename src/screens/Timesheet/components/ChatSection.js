@@ -35,7 +35,7 @@ import { restoreStatusBar } from '../../../utils/statusBar';
 import { RichText } from '../../../components/chat/RichText';
 import { plainText } from '../../../utils/richText';
 import { groupTaskReactions } from '../../../utils/taskReactions';
-import { pauseVoice } from '../../../services/voicePlayer';
+import { pauseVoice, registerVoiceRecorder } from '../../../services/voicePlayer';
 
 // Константы для расчета позиции меню
 const EMOJI_PICKER_HEIGHT = 60; // Высота блока реакций
@@ -115,6 +115,8 @@ export const ChatSection = ({
   const inputRef = React.useRef(null);
   // Замер громкости — «волна» голосового (видна в чате объекта, как в мессенджере)
   const audioRecorder = useAudioRecorder(RECORDING_OPTIONS);
+  // Пока идёт запись, плееры не отпускают аудиосессию iPhone и звук отправки молчит — иначе запись оборвалась бы
+  React.useEffect(() => registerVoiceRecorder(audioRecorder), [audioRecorder]);
   const levelsRef = React.useRef([]);
   const recordingTimerRef = React.useRef(null);
   // Звонок остановил запись раньше, чем отпустили кнопку: записанное отправится при отпускании

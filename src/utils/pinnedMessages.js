@@ -110,33 +110,62 @@ export const unpinInSequence = async (ids, unpin, onStep) => {
  * Загруженные сообщения вида закреплённых после события чата: { known, refresh }.
  * known — новые сведения (без изменений — тот же объект), refresh — id, который загрузить заново
  * (событие без текста — урезано Pusher; chat.pinned после правки закреплённого).
+ * busy — id, которые сейчас загружаются: ответ мог быть собран до события и затёр бы его — загрузить ещё раз.
+ * keep — сообщение после правки: пока летит мой запрос реакции, мои намерения поверх реакций события (как в ленте).
  */
-export const knownAfterEvent = (known, name, data) => {
+export const knownAfterEvent = (known, name, data, { busy = new Set(), keep = (message) => message } = {}) => {
   const unchanged = { known, refresh: null };
+  const again = (id) => (busy.has(id) ? id : null);
   if (name === 'message.updated') {
     const id = Number(data?.message?.id ?? data?.message_id);
-    if (!known[id]) return unchanged;
+    if (!known[id]) return { known, refresh: again(id) };
     if (data.truncated || !data.message) return { known, refresh: id };
-    return { known: { ...known, [id]: { ...known[id], ...data.message } }, refresh: null };
+    return { known: { ...known, [id]: keep({ ...known[id], ...data.message }) }, refresh: again(id) };
   }
   if (name === 'message.deleted') {
     const id = Number(data?.message_id);
-    return known[id] ? { known: { ...known, [id]: null }, refresh: null } : unchanged;
+    return { known: known[id] ? { ...known, [id]: null } : known, refresh: again(id) };
   }
   if (name === 'chat.pinned' && data?.pinned === true && data.message_id != null) {
     const id = Number(data.message_id);
-    return known[id] ? { known, refresh: id } : unchanged;
+    return { known, refresh: known[id] ? id : again(id) };
   }
   return unchanged;
 };
 
 /**
  * Связь с Pusher восстановилась (события за обрыв потеряны): загруженные копии вида закреплённых могли устареть
- * (правка, реакции, удаление) — какие id загрузить заново
+ * (правка, реакции, удаление) — какие id загрузить заново; busy — загружаемые сейчас (ответ мог устареть так же)
  */
-export const pinnedIdsAfterResync = (known) => Object.keys(known || {})
-  .filter((id) => known[id] !== undefined)
-  .map(Number);
+export const pinnedIdsAfterResync = (known, busy = new Set()) => [...new Set([
+  ...Object.keys(known || {}).filter((id) => known[id] !== undefined).map(Number),
+  ...[...busy].map(Number),
+])];
+
+/**
+ * Загрузка закреплённых по одному запросу на id; loading и stale — общие множества вида. Пометка stale снимается
+ * в начале загрузки; если за время загрузки id пометили снова (событие, восстановление связи), по её окончании —
+ * again(): ответ мог быть собран раньше, загрузить ещё раз. При ошибке сети повтор не больше одного.
+ */
+export const loadPinnedIds = (targets, { loading, stale, load, onLoaded, onError, again }) => Promise.all(
+  targets.map(async (id) => {
+    loading.add(id);
+    stale.delete(id);
+    try {
+      onLoaded(id, await load(id));
+    } catch (error) {
+      onError(error);
+    } finally {
+      loading.delete(id);
+      if (stale.has(id)) again();
+    }
+  }),
+);
+
+/** Своя реакция на загруженном закреплённом (его нет в ленте чата) — сразу, не дожидаясь события; иначе тот же объект */
+export const knownWithReactions = (known, id, reactions) => (known[id]
+  ? { ...known, [id]: { ...known[id], reactions } }
+  : known);
 
 // В меню сообщения из вида закреплённых этого нет (как в вебе): ответить и «Прочитали»; выбор — для ленты чата
 const NOT_IN_PINNED_MENU = new Set(['reply', 'readers', 'select']);

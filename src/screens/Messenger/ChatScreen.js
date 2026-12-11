@@ -253,6 +253,10 @@ export default function ChatScreen({ navigation, route }) {
   const [burst, setBurst] = useState(null);
   // Снятая мной последняя такая реакция: её плашка рассыпается (сообщение, эмодзи, key)
   const [dust, setDust] = useState(null);
+  // Мои реакции на закреплённом не из ленты (вид закреплённых): { id, reactions }
+  const [pinnedReactions, setPinnedReactions] = useState(null);
+  // Загруженные видом закреплённых сообщения (пока он открыт): { [id]: сообщение | null }
+  const pinnedKnownRef = useRef(null);
   // Мои запросы реакций, которые ещё летят (по сообщениям)
   const reactionRequestsRef = useRef(createReactionRequests());
   const [pinnedIndex, setPinnedIndex] = useState(0);
@@ -969,6 +973,8 @@ export default function ChatScreen({ navigation, route }) {
       const found = (data.messages || []).find((item) => item.id === messageId);
       if (!found || requests.has(messageId) || requests.touchedSince(messageId, stamp)) return;
       setMessages((current) => current.map((item) => (item.id === messageId ? { ...item, reactions: found.reactions || [] } : item)));
+      // И в виде закреплённых: там сообщения может не быть в ленте
+      setPinnedReactions({ id: messageId, reactions: found.reactions || [] });
     } catch {
       // Без связи — останется до следующего события или опроса
     }
@@ -982,13 +988,16 @@ export default function ChatScreen({ navigation, route }) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setBurst({ messageId: message.id, emoji, key: Date.now() });
     }
-    // Реакции — из ленты: снимок сообщения в меню мог устареть
-    const before = (messagesRef.current.find((item) => item.id === message.id) ?? message).reactions || [];
+    // Реакции — из ленты или вида закреплённых: снимок сообщения в меню мог устареть
+    const inFeed = messagesRef.current.find((item) => item.id === message.id);
+    const before = (inFeed ?? pinnedKnownRef.current?.[message.id] ?? message).reactions || [];
     const action = reactionAction(hasReacted);
     const optimistic = overlayIntents(before, [{ emoji, action }], me.staffId);
     // Снята последняя такая реакция — плашка рассыпается (только своё действие, как в вебе)
     if (hasReacted && removesChip(before, optimistic, emoji)) setDust({ messageId: message.id, emoji, key: Date.now() });
     setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: optimistic } : item)));
+    // Закреплённое не из ленты — в виде закреплённых тоже сразу
+    if (!inFeed) setPinnedReactions({ id: message.id, reactions: optimistic });
     const requests = reactionRequestsRef.current;
     const request = requests.start(message.id, before, { emoji, action });
     let done;
@@ -1003,10 +1012,17 @@ export default function ChatScreen({ navigation, route }) {
     // Итог — когда долетел последний запрос по сообщению
     if (done?.reactions) {
       setMessages((current) => current.map((item) => (item.id === message.id ? { ...item, reactions: done.reactions } : item)));
+      if (!inFeed) setPinnedReactions({ id: message.id, reactions: done.reactions });
     }
     // За время запросов сервер показывал разное — перечитать сообщение (как вид закреплённых)
     if (done?.recheck) recheckReactions(message.id);
   }, [me.staffId, chatId, recheckReactions]);
+
+  // Вид закреплённых: событие или загруженная копия, пока летит мой запрос реакции, — с моими намерениями поверх
+  const keepPinnedReactions = useCallback(
+    (message) => keepPendingReactions(message, [], reactionRequestsRef.current, me.staffId),
+    [me.staffId],
+  );
 
   // Двойное касание по сообщению: первая реакция из быстрых, повторное — снять её
   const quickReact = useCallback((message) => {
@@ -1975,6 +1991,9 @@ export default function ChatScreen({ navigation, route }) {
             statusOf={pinnedStatusOf}
             menuMessageId={menuMessageId}
             dust={dust}
+            ownReactions={pinnedReactions}
+            keepReactions={keepPinnedReactions}
+            loadedRef={pinnedKnownRef}
             onOpen={openFromPinnedList}
             onLongPress={openPinnedMenu}
             onReactionPress={toggleReaction}
@@ -2024,7 +2043,7 @@ export default function ChatScreen({ navigation, route }) {
             <>
               <DialogButton title="Удалить у всех" variant="danger" onPress={answerDelete(shownDeleteAsk.forEveryone)} />
               <DialogButton title="Удалить у меня" onPress={answerDelete(shownDeleteAsk.forMe)} />
-              <DialogButton title="Отмена" variant="plain" onPress={answerDelete(null)} />
+              <DialogButton title="Отмена" onPress={answerDelete(null)} />
             </>
           ) : (
             <>
