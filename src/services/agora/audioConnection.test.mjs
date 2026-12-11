@@ -124,7 +124,7 @@ test('нет SDK-подтверждения — ограниченный тай�
   try {
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(x.events.length, 1);
-    assert.match(x.events[0].message, /Проверьте сеть/);
+    assert.equal(x.events[0].message, 'Не удалось соединить звонок');
     x.handlers[0].onUserJoined({}, 55, 1);
     assert.equal(x.events.length, 1);
   } finally { session.dispose(); }
@@ -138,7 +138,7 @@ test('приняли вызов, но второй участник не вош�
     session.peerAccepted();
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.equal(x.events.length, 1);
-    assert.match(x.events[0].message, /Собеседник ответил/);
+    assert.equal(x.events[0].message, 'Собеседник ответил, но голосовое соединение не установлено');
   } finally { session.dispose(); }
 });
 
@@ -158,7 +158,7 @@ test('токен отклонён или микрофон запрещён — �
   const session = x.open();
   try {
     x.handlers[0].onLocalAudioStateChanged({}, 3, 2);
-    assert.match(x.events[0].message, /Нет доступа к микрофону/);
+    assert.equal(x.events[0].message, 'Нет доступа к микрофону');
   } finally { session.dispose(); }
 });
 
@@ -173,7 +173,7 @@ test('короткий сетевой сбой восстанавливаетс�
       if (recover) x.handlers[0].onConnectionStateChanged({}, 3, 1);
       await new Promise((resolve) => setTimeout(resolve, 30));
       assert.equal(x.events.length, recover ? 1 : 2);
-      if (!recover) assert.match(x.events[1].message, /Связь во время звонка потеряна/);
+      if (!recover) assert.equal(x.events[1].message, 'Связь во время звонка потеряна');
     } finally { session.dispose(); }
   }
 });

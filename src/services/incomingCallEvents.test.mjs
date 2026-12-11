@@ -11,14 +11,17 @@ test('отмена раньше incoming не воскрешает звонок 
   assert.equal(calls.canPresent(278), true);
 });
 
-test('просроченный push не звонит, свежий и старый сервер без expiry совместимы', () => {
+// expires_at с часами телефона не сверяется (f3d4a14): часы могут спешить, поздний push не доставят APNs и FCM
+test('expires_at не сверяется с часами телефона, неверный ID не звонит', () => {
   const calls = createIncomingCallEvents({ now: () => 1000000 });
-  assert.equal(calls.canPresent(277, 999), false);
-  assert.equal(calls.canPresent(277, 1000), false);
+  assert.equal(calls.canPresent(277, 999), true);
+  assert.equal(calls.canPresent(277, 1000), true);
   assert.equal(calls.canPresent(278, '1090'), true);
   assert.equal(calls.canPresent(279), true);
   assert.equal(calls.canPresent(undefined), false);
   assert.equal(calls.canPresent('not-a-call'), false);
+  calls.finish(277);
+  assert.equal(calls.canPresent(277, '1090'), false);
 });
 
 test('история окончаний ограничена по времени и количеству', () => {
@@ -50,10 +53,13 @@ test('холодный запуск без локальных данных во�
   assert.equal(resolveNativeAnswer('283', null, null, calls.canPresent), null);
 });
 
-test('восстановление не подменяет системный ID другим push и не обходит срок действия', () => {
+test('восстановление не подменяет системный ID другим push и не воскрешает завершённый звонок', () => {
   const calls = createIncomingCallEvents({ now: () => 1000000 });
   assert.deepEqual(resolveNativeAnswer(283, { callId: '279' }, null, calls.canPresent), { callId: '283', callType: 'audio' });
-  assert.equal(resolveNativeAnswer(283, { callId: '283', expiresAt: 999 }, null, calls.canPresent), null);
+  const stored = { callId: '283', expiresAt: 999 };
+  assert.equal(resolveNativeAnswer(283, stored, null, calls.canPresent), stored);
+  calls.finish(283);
+  assert.equal(resolveNativeAnswer(283, stored, null, calls.canPresent), null);
 });
 
 test('данные собеседника после accept берутся из подтверждённого сервером звонка', () => {
