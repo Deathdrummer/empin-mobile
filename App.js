@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { View, ActivityIndicator, StyleSheet, StatusBar, Platform } from 'react-native';
 import * as NavigationBar from 'expo-navigation-bar';
+import * as SystemUI from 'expo-system-ui';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Toast from 'react-native-toast-message';
 import { ActionSheetProvider } from '@expo/react-native-action-sheet';
@@ -135,6 +136,12 @@ export default function App() {
   useEffect(() => {
     if (Platform.OS === 'android') NavigationBar.setStyle(theme.dark ? 'dark' : 'light');
   }, [theme.dark]);
+
+  // Фон окна под приложением — по теме приложения. Иначе при светлом телефоне и тёмной теме он остаётся
+  // светлым и виден полосой, когда открывается клавиатура
+  useEffect(() => {
+    SystemUI.setBackgroundColorAsync(theme.background).catch(() => {});
+  }, [theme.background]);
 
   useEffect(() => {
     checkAuth();
