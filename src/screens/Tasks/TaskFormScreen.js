@@ -11,7 +11,7 @@ import { CalendarModal } from '../Timesheet/components/modals/CalendarModal';
 import { emitTasksChanged, productionAPI, useToday } from '../../services/production';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
-  addDays, buildTaskPayload, dayRange, driverForVehicle, executorSubtitle, executorTitle, formatDay, formatDayShort, formatQuantity,
+  addDays, buildTaskPayload, catalogWorkSections, dayRange, driverForVehicle, executorSubtitle, executorTitle, formatDay, formatDayShort, formatQuantity,
   formFromTask, isDriverAssigned, isOfflineError, parseDateKey, relativeDayLabel, shortName, toDateKey,
   unseenWarnings, validateForm, vehicleTitle,
 } from '../../utils/tasks';
@@ -19,6 +19,7 @@ import { PickerSheet } from './PickerSheet';
 import { ExecutorPickerSheet, ForeignObjectDialog, ObjectPickerSheet, objectSubtitle } from './pickers';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
 import { checkPercent, percentText, readinessChanged, withFreshReadiness } from '../../utils/reports';
+import { loadWorkTypes } from '../../services/reports';
 
 /** Создание и изменение задания (п. 6.4) */
 export default function TaskFormScreen({ navigation, route }) {
@@ -43,6 +44,8 @@ export default function TaskFormScreen({ navigation, route }) {
 
   const [fleet, setFleet] = useState(null);
   const [plan, setPlan] = useState(null);
+  // Общий справочник видов работ ERP (правки 14.12, задача 10); без связи — последний полученный
+  const [catalog, setCatalog] = useState(null);
   // Следующее окно — после закрытия шторки: на iOS иначе оно не появится
   const { closeThen, onDismiss } = useAfterModalClose();
 
@@ -90,12 +93,8 @@ export default function TaskFormScreen({ navigation, route }) {
   const chooseObject = (object) => {
     setForeignObject(null);
     if (!object.own) setAcknowledged((list) => [...new Set([...list, 'foreign_object'])]);
-    // Виды работ — из плана объекта (П-ЗД-11): при смене объекта прежние снимаются
-    setForm((current) => ({
-      ...current,
-      object,
-      works: Number(current.object?.id) === Number(object.id) ? current.works : [],
-    }));
+    // Виды работ от объекта не зависят (правки 14.12, задача 10): при смене объекта остаются
+    set({ object });
   };
 
   const pickExecutor = (executor) => {
@@ -129,6 +128,14 @@ export default function TaskFormScreen({ navigation, route }) {
     const assigned = isDriverAssigned(currentVehicle, item.driver);
     if (!assigned) setAcknowledged((list) => [...new Set([...list, 'driver_not_assigned'])]);
     set({ driver: { ...item.driver, assigned } });
+  };
+
+  // Пустой список (не было связи и копии на телефоне) — при следующем открытии запрашивается снова
+  const openCatalog = () => {
+    setPicker('catalog');
+    if (catalog?.length) return;
+    setCatalog(null);
+    loadWorkTypes().then(setCatalog);
   };
 
   const pickWork = (item) => {
@@ -276,6 +283,8 @@ export default function TaskFormScreen({ navigation, route }) {
     }];
   }, [plan, form.works]);
 
+  const catalogSections = useMemo(() => catalogWorkSections(catalog, plan, form.works), [catalog, plan, form.works]);
+
   // Новое задание — только на сегодня и будущее (П-ЗД-05); глубину переноса проверит сервер
   const allowedDates = useMemo(() => (original ? null : new Set(dayRange(today, addDays(today, 400)))), [original, today]);
 
@@ -355,7 +364,7 @@ export default function TaskFormScreen({ navigation, route }) {
           />
         </View>
 
-        <Text style={s.sectionTitle}>Виды работ из плана объекта</Text>
+        <Text style={s.sectionTitle}>Виды работ</Text>
         <View style={[s.card, s.cardNoGap]}>
           {form.works.map((work, index) => (
             <View key={work.work_type_id} style={[s.row, index > 0 && s.rowBorder]}>
@@ -380,21 +389,37 @@ export default function TaskFormScreen({ navigation, route }) {
             <Text style={s.cardHint}>Сначала выберите объект</Text>
           ) : !plan ? (
             <ActivityIndicator style={s.inlineLoader} color={theme.accent} />
-          ) : plan.items?.length ? (
-            <Pressable
-              style={({ pressed }) => [s.row, form.works.length > 0 && s.rowBorder, pressed && { backgroundColor: theme.surfacePressed }]}
-              onPress={() => setPicker('work')}
-              disabled={!workSections[0].data.length}
-            >
-              <View style={[s.rowIcon, { backgroundColor: theme.accentSoft }]}>
-                <Ionicons name="add" size={18} color={theme.accentText} />
-              </View>
-              <Text style={[s.rowTitle, { color: workSections[0].data.length ? theme.accentText : theme.textMuted }]}>
-                {workSections[0].data.length ? 'Добавить из плана' : 'Все виды работ плана добавлены'}
-              </Text>
-            </Pressable>
           ) : (
-            <Text style={s.cardHint}>{plan.failed ? 'Не удалось загрузить план объекта' : 'У объекта нет плана работ'}</Text>
+            <>
+              {plan.items?.length ? (
+                <Pressable
+                  style={({ pressed }) => [s.row, form.works.length > 0 && s.rowBorder, pressed && { backgroundColor: theme.surfacePressed }]}
+                  onPress={() => setPicker('work')}
+                  disabled={!workSections[0].data.length}
+                >
+                  <View style={[s.rowIcon, { backgroundColor: theme.accentSoft }]}>
+                    <Ionicons name="add" size={18} color={theme.accentText} />
+                  </View>
+                  <Text style={[s.rowTitle, { color: workSections[0].data.length ? theme.accentText : theme.textMuted }]}>
+                    {workSections[0].data.length ? 'Добавить из плана' : 'Все виды работ плана добавлены'}
+                  </Text>
+                </Pressable>
+              ) : (
+                <Text style={[s.cardHint, form.works.length > 0 && s.rowBorder]}>
+                  {plan.failed ? 'Не удалось загрузить план объекта' : 'У объекта нет плана работ'}
+                </Text>
+              )}
+              {/* Правки 14.12, задача 10: «Есть добавить из ПЛАНА, нужно добавить из СПИСКА» */}
+              <Pressable
+                style={({ pressed }) => [s.row, s.rowBorder, pressed && { backgroundColor: theme.surfacePressed }]}
+                onPress={openCatalog}
+              >
+                <View style={[s.rowIcon, { backgroundColor: theme.accentSoft }]}>
+                  <Ionicons name="add" size={18} color={theme.accentText} />
+                </View>
+                <Text style={[s.rowTitle, { color: theme.accentText }]}>Добавить из списка</Text>
+              </Pressable>
+            </>
           )}
         </View>
 
@@ -483,6 +508,18 @@ export default function TaskFormScreen({ navigation, route }) {
         sections={workSections}
         searchPlaceholder="Вид работ"
         emptyText="Все виды работ плана уже добавлены"
+        onSelect={pickWork}
+        onClose={() => setPicker(null)}
+        onDismiss={onDismiss}
+      />
+
+      <PickerSheet
+        visible={picker === 'catalog'}
+        title="Виды работ"
+        sections={catalogSections}
+        loading={!catalog}
+        searchPlaceholder="Вид работ"
+        emptyText="Нет видов работ"
         onSelect={pickWork}
         onClose={() => setPicker(null)}
         onDismiss={onDismiss}

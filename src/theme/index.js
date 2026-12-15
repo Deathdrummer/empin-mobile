@@ -28,6 +28,8 @@ const light = {
   textMuted: '#9A9DA4',
   accentText: '#B61D2A',
   accentSoft: '#FCE4E6',
+  // Плашка работы не из плана объекта — серая (макет заказчика 14.12)
+  neutralSoft: 'rgba(20, 21, 26, 0.12)',
   chatBackground: '#EFECEB',
   bubbleIn: '#FFFFFF',
   bubbleInText: '#14151A',
@@ -77,6 +79,7 @@ const dark = {
   accentPressed: '#B81F2C',
   accentText: '#FF6B78',
   accentSoft: '#3A1419',
+  neutralSoft: 'rgba(255, 255, 255, 0.12)',
   chatBackground: '#0D0D10',
   bubbleIn: '#1F1F25',
   bubbleInText: '#F2F2F4',

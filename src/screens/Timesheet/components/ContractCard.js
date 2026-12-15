@@ -131,7 +131,7 @@ export const ContractCard = ({ task, onOpenTask, onOpenChat, onEditTask, onCopyT
                 {works.length ? (
                   <View style={styles.works}>
                     {works.map((work) => (
-                      <View key={work.work_type_id} style={styles.work}>
+                      <View key={work.work_type_id} style={[styles.work, work.in_plan === false && styles.workOffPlan]}>
                         <Text style={styles.workText}>{workTitle(work)}</Text>
                       </View>
                     ))}
@@ -251,6 +251,10 @@ const makeStyles = (theme) => StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 10,
     backgroundColor: theme.accentSoft,
+  },
+  // Не из плана объекта, а из общего справочника (правки 14.12, задача 10)
+  workOffPlan: {
+    backgroundColor: theme.neutralSoft,
   },
   workText: {
     fontSize: 12,

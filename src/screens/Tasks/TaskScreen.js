@@ -283,7 +283,7 @@ export default function TaskScreen({ navigation, route }) {
         <Text style={s.sectionTitle}>Задание</Text>
         <View style={[s.card, s.cardNoGap, s.assignment]}>
           {works.map((work) => (
-            <View key={work.work_type_id} style={s.work}>
+            <View key={work.work_type_id} style={[s.work, work.in_plan === false && s.workOffPlan]}>
               <Text style={s.workText}>{workTitle(work)}</Text>
             </View>
           ))}
@@ -507,6 +507,7 @@ const styles = (theme) => StyleSheet.create({
   quantity: { fontSize: 15, fontWeight: '600', color: theme.text },
   assignment: { padding: 14, gap: 8, alignItems: 'flex-start' },
   work: { maxWidth: '100%', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: theme.accentSoft },
+  workOffPlan: { backgroundColor: theme.neutralSoft },
   workText: { fontSize: 14, color: theme.text },
   taskText: { fontSize: 16, lineHeight: 22, color: theme.text },
   historyRow: { paddingHorizontal: 14, paddingVertical: 10, gap: 2 },

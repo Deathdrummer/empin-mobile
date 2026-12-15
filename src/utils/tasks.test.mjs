@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, buildTaskPayload, canCreateOn, currentToday, dayRange, daysBetween, describeHistoryEntry, driverForVehicle, filtersKey,
+  addDays, buildTaskPayload, canCreateOn, catalogWorkSections, currentToday, dayRange, daysBetween, describeHistoryEntry, driverForVehicle, filtersKey,
   filtersToParams, filterTags, formatDay, formatQuantity, formFromTask, isDriverAssigned, isOfflineError, nearDayLabel,
   relativeDayLabel, shortName, taskOfChatEvent, unseenWarnings, validateForm, vehicleName, workTitle,
 } from './tasks.js';
@@ -63,6 +63,29 @@ test('карточка задания: вид работ с количество
   assert.equal(workTitle({ name: null, unit: 'шт', quantity: 0 }), 'Вид работ 0 шт');
   assert.equal(vehicleName({ name: 'Камаз', plate: 'М819ТЕ797' }), 'Камаз');
   assert.equal(vehicleName({ name: null, plate: 'М819ТЕ797' }), 'Техника');
+});
+
+test('форма задания: «Добавить из списка» — справочник без работ плана и уже добавленных (правки 14.12, задача 10)', () => {
+  const catalog = [
+    { id: 1, name: 'Монтаж СИП', unit: 'м' },
+    { id: 2, name: 'Опиловка', unit: 'шт' },
+    { id: 3, name: 'Врезка', unit: 'шт' },
+    { id: 4, name: null, unit: null },
+  ];
+  const plan = { items: [{ work_type_id: 1, name: 'Монтаж СИП', unit: 'м', quantity: 255 }] };
+  const [section] = catalogWorkSections(catalog, plan, [{ work_type_id: '3', quantity: '' }]);
+  assert.deepEqual(section.data.map((item) => item.key), [2, 4]);
+  assert.deepEqual(section.data[0], {
+    key: 2,
+    work: { work_type_id: 2, name: 'Опиловка', unit: 'шт' },
+    title: 'Опиловка',
+    subtitle: 'шт',
+    search: 'Опиловка',
+  });
+  assert.equal(section.data[1].title, 'Вид работ');
+  // Плана нет или справочник ещё не получен
+  assert.equal(catalogWorkSections(catalog, { items: [] }, []).at(0).data.length, 4);
+  assert.deepEqual(catalogWorkSections(null, plan, []).at(0).data, []);
 });
 
 test('история: изменения с «было → стало», приглашения, копирование', () => {

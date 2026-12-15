@@ -181,6 +181,22 @@ export const workTitle = (work) => {
   return [work.name || 'Вид работ', quantity].filter(Boolean).join(' ');
 };
 
+/** Виды работ общего справочника ERP, которых нет в плане объекта и в задании (правки 14.12, задача 10) */
+export const catalogWorkSections = (catalog, plan, works) => {
+  const skip = new Set([...(plan?.items || []), ...works].map((work) => Number(work.work_type_id)));
+  return [{
+    key: 'catalog',
+    title: null,
+    data: (catalog || []).filter((type) => !skip.has(Number(type.id))).map((type) => ({
+      key: type.id,
+      work: { work_type_id: type.id, name: type.name, unit: type.unit },
+      title: type.name || 'Вид работ',
+      subtitle: type.unit,
+      search: type.name,
+    })),
+  }];
+};
+
 /** «85 %» — утверждённая готовность объекта; нет значения — пусто */
 export const formatReadiness = (readiness) => {
   if (readiness === null || readiness === undefined) return '';
