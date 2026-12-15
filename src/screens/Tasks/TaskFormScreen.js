@@ -11,12 +11,13 @@ import { CalendarModal } from '../Timesheet/components/modals/CalendarModal';
 import { emitTasksChanged, productionAPI, useToday } from '../../services/production';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
-  addDays, buildTaskPayload, catalogWorkSections, dayRange, driverForVehicle, executorSubtitle, executorTitle, formatDay, formatDayShort, formatQuantity,
-  formFromTask, isDriverAssigned, isOfflineError, parseDateKey, relativeDayLabel, shortName, toDateKey,
-  unseenWarnings, validateForm, vehicleTitle,
+  addDays, buildTaskPayload, catalogWorkSections, dayRange, executorSubtitle, executorTitle, formatDay, formatDayShort, formatQuantity,
+  formFromTask, isOfflineError, parseDateKey, relativeDayLabel, toDateKey, unseenWarnings, validateForm,
 } from '../../utils/tasks';
+import { FieldRow } from './FieldRow';
 import { PickerSheet } from './PickerSheet';
 import { ExecutorPickerSheet, ForeignObjectDialog, ObjectPickerSheet, objectSubtitle } from './pickers';
+import { TaskVehicles } from './TaskVehicles';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
 import { checkPercent, percentText, readinessChanged, withFreshReadiness } from '../../utils/reports';
 import { loadWorkTypes } from '../../services/reports';
@@ -42,7 +43,6 @@ export default function TaskFormScreen({ navigation, route }) {
   // Готовность прежнего объекта в этом окне; после отказа «Готовность уже изменена» — перечитанная
   const [oldReadiness, setOldReadiness] = useState(original?.object?.readiness ?? null);
 
-  const [fleet, setFleet] = useState(null);
   const [plan, setPlan] = useState(null);
   // Общий справочник видов работ ERP (правки 14.12, задача 10); без связи — последний полученный
   const [catalog, setCatalog] = useState(null);
@@ -50,6 +50,8 @@ export default function TaskFormScreen({ navigation, route }) {
   const { closeThen, onDismiss } = useAfterModalClose();
 
   const set = (patch) => setForm((current) => ({ ...current, ...patch }));
+  // Предупреждение сервера, которое пользователь уже видел в форме, после сохранения не повторяется
+  const acknowledge = (code) => setAcknowledged((list) => [...new Set([...list, code])]);
 
   // Выход «назад» с несохранёнными изменениями — спросить, а не терять введённое молча
   const dirty = !saved && JSON.stringify(form) !== JSON.stringify(initialForm);
@@ -64,19 +66,7 @@ export default function TaskFormScreen({ navigation, route }) {
   }, []);
   const failLoad = (e) => setError(isOfflineError(e) ? 'Нет связи' : getUserFacingError(e, 'Не удалось загрузить данные'));
 
-  // ---- Справочники ERP: объекты, исполнители, техника, план объекта ----
-
-  const ensureFleet = async () => {
-    if (fleet) return fleet;
-    try {
-      const data = await productionAPI.vehicles();
-      setFleet(data);
-      return data;
-    } catch (e) {
-      failLoad(e);
-      return null;
-    }
-  };
+  // ---- Справочники ERP: объекты, исполнители, план объекта (техника — в TaskVehicles) ----
 
   const objectId = form.object?.id;
   useEffect(() => {
@@ -92,7 +82,7 @@ export default function TaskFormScreen({ navigation, route }) {
 
   const chooseObject = (object) => {
     setForeignObject(null);
-    if (!object.own) setAcknowledged((list) => [...new Set([...list, 'foreign_object'])]);
+    if (!object.own) acknowledge('foreign_object');
     // Виды работ от объекта не зависят (правки 14.12, задача 10): при смене объекта остаются
     set({ object });
   };
@@ -100,34 +90,6 @@ export default function TaskFormScreen({ navigation, route }) {
   const pickExecutor = (executor) => {
     setPicker(null);
     set({ executor });
-  };
-
-  const openVehicles = async () => {
-    setPicker('vehicle');
-    await ensureFleet();
-  };
-
-  // Один закреплённый водитель подставляется сам, при нескольких — выбор (ИС-ЗД-06)
-  const pickVehicle = (item) => {
-    const { driver, choose } = driverForVehicle(item.vehicle, fleet?.drivers);
-    set({ vehicle: item.vehicle, driver: driver ? { ...driver, assigned: true } : null });
-    closeThen(() => setPicker(null), () => choose && setPicker('driver'));
-  };
-
-  const openDrivers = async () => {
-    setPicker('driver');
-    await ensureFleet();
-  };
-
-  const pickDriver = (item) => {
-    setPicker(null);
-    if (!item.driver) {
-      set({ driver: null });
-      return;
-    }
-    const assigned = isDriverAssigned(currentVehicle, item.driver);
-    if (!assigned) setAcknowledged((list) => [...new Set([...list, 'driver_not_assigned'])]);
-    set({ driver: { ...item.driver, assigned } });
   };
 
   // Пустой список (не было связи и копии на телефоне) — при следующем открытии запрашивается снова
@@ -148,12 +110,6 @@ export default function TaskFormScreen({ navigation, route }) {
   });
 
   const removeWork = (workTypeId) => set({ works: form.works.filter((work) => work.work_type_id !== workTypeId) });
-
-  // Машина из справочника — с закреплёнными водителями; у сохранённой в задании их может не быть
-  const currentVehicle = useMemo(() => {
-    if (!form.vehicle) return null;
-    return (fleet?.vehicles || []).find((vehicle) => Number(vehicle.id) === Number(form.vehicle.id)) || form.vehicle;
-  }, [form.vehicle, fleet]);
 
   // ---- Сохранение ----
 
@@ -232,42 +188,6 @@ export default function TaskFormScreen({ navigation, route }) {
 
   // ---- Списки для шторок ----
 
-  const vehicleSections = useMemo(() => {
-    const drivers = fleet?.drivers || [];
-    return [{
-      key: 'vehicles',
-      title: null,
-      data: (fleet?.vehicles || []).map((vehicle) => {
-        const assigned = drivers.filter((driver) => (vehicle.driver_ids || []).includes(driver.id));
-        return {
-          key: vehicle.id,
-          vehicle,
-          title: vehicle.name,
-          subtitle: [vehicle.plate, assigned.length ? `водитель: ${assigned.map((d) => shortName(d.name)).join(', ')}` : 'водитель не закреплён'].filter(Boolean).join(' · '),
-          search: `${vehicle.name} ${vehicle.plate || ''}`,
-          selected: Number(form.vehicle?.id) === Number(vehicle.id),
-        };
-      }),
-    }];
-  }, [fleet, form.vehicle]);
-
-  const driverSections = useMemo(() => {
-    const assignedIds = (currentVehicle?.driver_ids || []).map(Number);
-    const row = (driver) => ({
-      key: driver.id,
-      driver,
-      title: driver.name,
-      search: driver.name,
-      selected: Number(form.driver?.id) === Number(driver.id),
-    });
-    const drivers = fleet?.drivers || [];
-    return [
-      { key: 'assigned', title: 'Закреплены за машиной', data: drivers.filter((d) => assignedIds.includes(Number(d.id))).map(row) },
-      { key: 'others', title: 'Другие водители', data: drivers.filter((d) => !assignedIds.includes(Number(d.id))).map((d) => ({ ...row(d), subtitle: 'Не закреплён за этой машиной' })) },
-      { key: 'none', title: null, data: [{ key: 'none', driver: null, title: 'Без водителя', selected: !form.driver }] },
-    ];
-  }, [fleet, currentVehicle, form.driver]);
-
   const workSections = useMemo(() => {
     const chosen = new Set(form.works.map((work) => Number(work.work_type_id)));
     return [{
@@ -299,8 +219,6 @@ export default function TaskFormScreen({ navigation, route }) {
       </TouchableOpacity>
     </View>
   );
-
-  const vehicleWarning = form.vehicle && form.driver && form.driver.assigned === false;
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
@@ -424,42 +342,15 @@ export default function TaskFormScreen({ navigation, route }) {
         </View>
 
         <Text style={s.sectionTitle}>Техника</Text>
-        <View style={[s.card, s.cardNoGap]}>
-          <FieldRow
-            s={s}
-            theme={theme}
-            icon="car"
-            color="#4E7A2B"
-            label="Машина"
-            value={form.vehicle ? vehicleTitle(form.vehicle) : null}
-            placeholder="Без техники"
-            onPress={() => { setError(null); openVehicles(); }}
-          />
-          {form.vehicle ? (
-            <>
-              <FieldRow
-                s={s}
-                theme={theme}
-                border
-                icon="person"
-                color="#4E7A2B"
-                label="Водитель"
-                value={form.driver?.name ? shortName(form.driver.name) : null}
-                hint={vehicleWarning ? 'Не закреплён за этой машиной' : null}
-                warning={vehicleWarning}
-                placeholder="Без водителя"
-                onPress={openDrivers}
-              />
-              <Pressable
-                style={({ pressed }) => [s.row, s.rowBorder, pressed && { backgroundColor: theme.surfacePressed }]}
-                onPress={() => set({ vehicle: null, driver: null })}
-              >
-                <Ionicons name="close-circle-outline" size={22} color={theme.danger} style={s.actionIcon} />
-                <Text style={[s.rowTitle, { color: theme.danger }]}>Убрать технику</Text>
-              </Pressable>
-            </>
-          ) : null}
-        </View>
+        <TaskVehicles
+          s={s}
+          theme={theme}
+          vehicles={form.vehicles}
+          onChange={(vehicles) => set({ vehicles })}
+          onAcknowledge={acknowledge}
+          onOpen={() => setError(null)}
+          onError={failLoad}
+        />
       </KeyboardAwareScrollView>
 
       <ObjectPickerSheet
@@ -475,29 +366,6 @@ export default function TaskFormScreen({ navigation, route }) {
         visible={picker === 'executor'}
         selected={form.executor}
         onPick={pickExecutor}
-        onClose={() => setPicker(null)}
-        onDismiss={onDismiss}
-      />
-
-      <PickerSheet
-        visible={picker === 'vehicle'}
-        title="Техника"
-        sections={vehicleSections}
-        loading={!fleet}
-        searchPlaceholder="Название или номер"
-        emptyText="Нет доступной техники"
-        onSelect={pickVehicle}
-        onClose={() => setPicker(null)}
-        onDismiss={onDismiss}
-      />
-
-      <PickerSheet
-        visible={picker === 'driver'}
-        title="Водитель"
-        sections={driverSections}
-        loading={!fleet}
-        searchPlaceholder="Фамилия или имя"
-        onSelect={pickDriver}
         onClose={() => setPicker(null)}
         onDismiss={onDismiss}
       />
@@ -585,21 +453,6 @@ export default function TaskFormScreen({ navigation, route }) {
     </SafeAreaView>
   );
 }
-
-const FieldRow = ({ s, theme, icon, color, label, value, hint, placeholder, onPress, border, warning }) => (
-  <Pressable style={({ pressed }) => [s.row, border && s.rowBorder, pressed && { backgroundColor: theme.surfacePressed }]} onPress={onPress}>
-    <View style={[s.rowIcon, { backgroundColor: color }]}>
-      <Ionicons name={icon} size={16} color="#FFFFFF" />
-    </View>
-    <View style={s.rowBody}>
-      <Text style={s.rowLabel}>{label}</Text>
-      <Text style={[s.rowTitle, !value && s.placeholder]} numberOfLines={2}>{value || placeholder}</Text>
-      {hint ? <Text style={[s.rowSub, warning && { color: theme.accentText }]} numberOfLines={2}>{hint}</Text> : null}
-    </View>
-    {warning ? <Ionicons name="warning" size={18} color={theme.accentText} /> : null}
-    <Ionicons name="chevron-forward" size={18} color={theme.textMuted} />
-  </Pressable>
-);
 
 const styles = (theme) => StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.dark ? theme.background : theme.surfaceAlt },

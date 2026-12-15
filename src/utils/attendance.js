@@ -1,4 +1,4 @@
-import { formatStamp, shortName, toDateKey } from './tasks.js';
+import { formatStamp, shortName, taskVehicles, toDateKey, vehicleName } from './tasks.js';
 
 /** Логика выхода на смену без React (ТЗ, раздел 7): окно отметки, выбор бригады, подписи статусов */
 
@@ -120,12 +120,27 @@ export const confirmButton = (block, canConfirm, pending, serverNowIso, nowMs) =
 };
 
 /**
- * Подтверждение этого задания, ждущее связи: что в нём — состав бригады (staff_ids) и/или водитель (П-ЗД-42,
- * П-СМ-21а). null — в очереди нет
+ * Водители блока выхода (правки 14.12, задача 15): id — сотрудник. Старый сервер и старая копия на телефоне — один
+ * водитель из прежнего поля driver
  */
-export const pendingConfirm = (outbox, taskId) => {
+export const blockDrivers = (block) => {
+  if (Array.isArray(block?.drivers)) return block.drivers;
+  return block?.driver ? [block.driver] : [];
+};
+
+/**
+ * Подтверждение этого задания, ждущее связи: что в нём — состав бригады (staff_ids) и/или водители (П-ЗД-42,
+ * П-СМ-21а). Запись до списка водителей ({driver: true}) — водитель показанной машины, первый в блоке: так её поймёт
+ * и сервер. null — в очереди нет
+ */
+export const pendingConfirm = (outbox, taskId, block) => {
   const item = (outbox || []).find((entry) => entry.kind === 'confirm' && Number(entry.taskId) === Number(taskId));
-  return item ? { brigade: item.body?.staff_ids != null, driver: !!item.body?.driver } : null;
+  if (!item) return null;
+  const body = item.body || {};
+  const drivers = Array.isArray(body.driver_staff_ids)
+    ? body.driver_staff_ids
+    : blockDrivers(block).slice(0, body.driver ? 1 : 0).map((driver) => driver.id);
+  return { brigade: body.staff_ids != null, drivers };
 };
 
 /** Заголовок сообщения, когда сервер не принял действие, сделанное без связи (п. 9.3); причина — второй строкой */
@@ -186,19 +201,30 @@ export const checkedCrew = (block, unchecked) => (block?.brigade?.crew || [])
   .filter((person) => person.in_crew !== false && !unchecked.includes(person.id))
   .map((person) => person.id);
 
+/** Отмеченные водители: все водители блока без снятых подтверждающим; появившийся позже — отмечен */
+export const checkedDrivers = (block, unchecked) => blockDrivers(block)
+  .map((driver) => driver.id)
+  .filter((id) => !unchecked.includes(id));
+
 /**
  * Тело подтверждения: отмеченные в составе (снять можно, добавить нельзя) и список, который был на экране, —
- * без связи сервер подтверждает именно его (П-СМ-13а)
+ * без связи сервер подтверждает именно его (П-СМ-13а). Водители — отмеченные из тех, кого можно подтвердить
+ * (driver_staff_ids, задача 15); driver — для старого сервера, у него водитель один
  */
-export const confirmBody = (block, checkedIds, driverChecked, can = { brigade: block?.brigade?.can_confirm, driver: block?.driver?.can_confirm }) => {
+export const confirmBody = (block, checkedIds, driverIds, can = {
+  brigade: block?.brigade?.can_confirm,
+  drivers: blockDrivers(block).filter((driver) => driver.can_confirm).map((driver) => driver.id),
+}) => {
   // Отметить можно только видимый состав; тех, кого бригадир не заявил, подтверждающий видит, но не добавляет
   const crew = can.brigade
     ? (block.brigade.crew || []).filter((person) => person.in_crew !== false).map((person) => person.id)
     : null;
+  const drivers = can.drivers.filter((id) => driverIds.includes(id));
   return {
     staff_ids: crew ? crew.filter((id) => checkedIds.includes(id)) : null,
     shown_staff_ids: crew,
-    driver: !!(can.driver && driverChecked),
+    driver_staff_ids: drivers,
+    driver: drivers.length > 0,
   };
 };
 
@@ -206,13 +232,13 @@ export const confirmBody = (block, checkedIds, driverChecked, can = { brigade: b
  * Подтверждение тем же нажатием «Согласовать» в окне отчёта (правки 14.12, задача 13): тело с выбранными флажками, если
  * блок выхода только что с сервера (fresh; из сохранённой карточки — нет: сервер сверит с текущим составом, и
  * отметившиеся позже окажутся снятыми), подтверждать можно, прежнее подтверждение не ждёт связи и есть что подтверждать
- * (снят только водитель, а смену подтверждать нельзя, — нечего). shift — состояние useAttendanceConfirm; null —
+ * (сняты только водители, а смену подтверждать нельзя, — нечего). shift — состояние useAttendanceConfirm; null —
  * согласовать без подтверждения
  */
 export const confirmBeforeApprove = (block, shift, fresh) => {
-  if (!block || !fresh || shift?.pending || !(shift?.can?.brigade || shift?.can?.driver)) return null;
-  const body = confirmBody(block, shift.checked, shift.driverChecked, shift.can);
-  return body.staff_ids === null && !body.driver ? null : body;
+  if (!block || !fresh || shift?.pending || !(shift?.can?.brigade || shift?.can?.drivers?.length)) return null;
+  const body = confirmBody(block, shift.checked, shift.checkedDrivers, shift.can);
+  return body.staff_ids === null && !body.driver_staff_ids.length ? null : body;
 };
 
 /**
@@ -287,3 +313,32 @@ export const driverNote = (driver) => {
   if (driver.status === 'changed') return { pill: null, text: changedText(driver.changed_by, driver.changed_at) };
   return { pill: null, text: driverStatus(driver) };
 };
+
+/**
+ * Техника в карточке задания и окне согласования (задача 15): на каждую машину строки «Техника» (title — название
+ * без номера) и «Водитель» (value — ФИО или «Без водителя», warning — не закреплён). driver — его запись в блоке
+ * выхода (статус, флажок): водитель на двух машинах — у первой; водитель блока без машины — своей строкой без
+ * «Техники», чтобы подтверждали только тех, кого видно. vehicles — taskVehicles, drivers — blockDrivers
+ */
+export const vehicleRows = (vehicles, drivers) => {
+  const left = new Map(drivers.map((driver) => [Number(driver.id), driver]));
+  const rows = vehicles.map((vehicle) => {
+    const driver = vehicle.driver ? left.get(Number(vehicle.driver.staff_id)) ?? null : null;
+    if (driver) left.delete(Number(driver.id));
+    return {
+      key: `v${vehicle.id}`,
+      title: vehicleName(vehicle),
+      value: vehicle.driver?.name ? shortName(vehicle.driver.name) : 'Без водителя',
+      warning: vehicle.driver?.assigned === false ? 'Водитель не закреплён за этой машиной' : null,
+      driver,
+    };
+  });
+  const unmatched = [...left.values()].map((driver) => ({ key: `d${driver.id}`, title: null, value: shortName(driver.name), warning: null, driver }));
+  return [...rows, ...unmatched];
+};
+
+/**
+ * Машины окна согласования: из карточки, с которой пришёл блок выхода (свежей, без связи — сохранённой), — иначе
+ * флажок стоял бы у водителя, которого не видно; карточки нет — из задания, с которым открыто окно
+ */
+export const reportVehicles = (card, task) => taskVehicles(card?.task ?? task);

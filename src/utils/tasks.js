@@ -159,6 +159,18 @@ export const vehicleTitle = (vehicle) => {
 /** Название машины как в ERP, без госномера: карточка на плане и карточка задания */
 export const vehicleName = (vehicle) => vehicle?.name || 'Техника';
 
+/** «Кран · А1 · Иванов И. И.»: машина с номером и водитель — шапка отчёта и история */
+export const vehicleWithDriver = (vehicle) => [vehicleTitle(vehicle), shortName(vehicle?.driver?.name)].filter(Boolean).join(' · ');
+
+/**
+ * Машины задания с водителями (правки 14.12, задача 15): [{id, name, plate, driver: {id, staff_id, name, assigned} | null}].
+ * Старый сервер и старая копия на телефоне — одна машина из прежних полей vehicle и driver
+ */
+export const taskVehicles = (task) => {
+  if (Array.isArray(task?.vehicles)) return task.vehicles;
+  return task?.vehicle ? [{ ...task.vehicle, driver: task.driver ?? null }] : [];
+};
+
 export const plural = (count, one, few, many) => {
   const n = Math.abs(Number(count) || 0) % 100;
   const n1 = n % 10;
@@ -212,6 +224,8 @@ const FIELD_LABELS = {
   executor: 'исполнитель',
   text: 'текст',
   works: 'виды работ',
+  vehicles: 'техника',
+  // Записи до списка машин (задача 15)
   vehicle: 'техника',
   driver: 'водитель',
 };
@@ -222,6 +236,7 @@ const fieldValue = (field, value, todayKey) => {
     case 'date': return formatDayShort(value, todayKey);
     case 'object': return objectTitle(value);
     case 'executor': return executorTitle(value);
+    case 'vehicles': return Array.isArray(value) && value.length ? value.map(vehicleWithDriver).join(', ') : 'нет';
     case 'vehicle': return vehicleTitle(value);
     case 'driver': return value.name || 'водитель';
     case 'works': return Array.isArray(value) && value.length ? `${value.length} ${plural(value.length, 'вид', 'вида', 'видов')}` : 'нет';
@@ -304,15 +319,14 @@ export const filtersKey = (filters) => {
 
 /** Начальное состояние формы: новое задание на дату или правка существующего */
 export const formFromTask = (task, dateKey) => {
-  if (!task) return { date: dateKey, object: null, executor: null, text: '', works: [], vehicle: null, driver: null };
+  if (!task) return { date: dateKey, object: null, executor: null, text: '', works: [], vehicles: [] };
   return {
     date: task.date,
     object: task.object || null,
     executor: task.executor || null,
     text: task.text || '',
     works: (task.works || []).map((work) => ({ ...work, quantity: work.quantity === null || work.quantity === undefined ? '' : String(work.quantity) })),
-    vehicle: task.vehicle || null,
-    driver: task.driver || null,
+    vehicles: taskVehicles(task),
   };
 };
 
@@ -332,6 +346,9 @@ const worksPayload = (works) => (works || []).map((work) => ({ work_type_id: wor
 
 const sameWorks = (a, b) => JSON.stringify(worksPayload(a)) === JSON.stringify(worksPayload(b));
 
+/** Машины задания для сервера — список целиком, по порядку (задача 15) */
+const vehiclesPayload = (vehicles) => vehicles.map((vehicle) => ({ vehicle_id: vehicle.id, driver_id: vehicle.driver?.id ?? null }));
+
 /** Что не так в форме — первым сообщением; null, если можно сохранять */
 export const validateForm = (form) => {
   if (!form.object) return 'Выберите объект';
@@ -349,16 +366,14 @@ export const buildTaskPayload = (form, original = null) => {
   const executorBody = form.executor?.type === 'brigade'
     ? { brigade_id: form.executor.brigade_id }
     : { executor_staff_id: form.executor?.staff_id };
-  const vehicleId = form.vehicle?.id ?? null;
-  const driverId = form.vehicle ? (form.driver?.id ?? null) : null;
+  const vehicles = vehiclesPayload(form.vehicles);
   const text = form.text.trim();
 
   if (!original) {
     Object.assign(body, { object_id: form.object.id, date: form.date, ...executorBody });
     if (text) body.text = text;
     if (form.works.length) body.works = worksPayload(form.works);
-    if (vehicleId) body.vehicle_id = vehicleId;
-    if (driverId) body.driver_id = driverId;
+    if (vehicles.length) body.vehicles = vehicles;
     return body;
   }
 
@@ -367,13 +382,32 @@ export const buildTaskPayload = (form, original = null) => {
   if (!sameExecutor(form.executor, original.executor)) Object.assign(body, executorBody);
   if (text !== (original.text || '')) body.text = text;
   if (!sameWorks(form.works, original.works) || body.object_id !== undefined) body.works = worksPayload(form.works);
-  const originalVehicle = original.vehicle?.id ?? null;
-  const originalDriver = original.driver?.id ?? null;
-  if (vehicleId !== originalVehicle || driverId !== originalDriver) {
-    body.vehicle_id = vehicleId;
-    body.driver_id = driverId;
-  }
+  if (JSON.stringify(vehicles) !== JSON.stringify(vehiclesPayload(taskVehicles(original)))) body.vehicles = vehicles;
   return body;
+};
+
+/**
+ * Выбор машины в форме (задача 15): справочник техники без машин других строк задания; slot — номер машины, для
+ * которой открыт выбор, null — новая
+ */
+export const vehicleSections = (fleet, vehicles, slot) => {
+  const drivers = fleet?.drivers || [];
+  const others = new Set(vehicles.filter((_, index) => index !== slot).map((vehicle) => Number(vehicle.id)));
+  return [{
+    key: 'vehicles',
+    title: null,
+    data: (fleet?.vehicles || []).filter((vehicle) => !others.has(Number(vehicle.id))).map((vehicle) => {
+      const assigned = drivers.filter((driver) => (vehicle.driver_ids || []).includes(driver.id));
+      return {
+        key: vehicle.id,
+        vehicle,
+        title: vehicle.name,
+        subtitle: [vehicle.plate, assigned.length ? `водитель: ${assigned.map((d) => shortName(d.name)).join(', ')}` : 'водитель не закреплён'].filter(Boolean).join(' · '),
+        search: `${vehicle.name} ${vehicle.plate || ''}`,
+        selected: slot !== null && Number(vehicles[slot]?.id) === Number(vehicle.id),
+      };
+    }),
+  }];
 };
 
 /** Водитель для выбранной машины (ИС-ЗД-06): один закреплённый — сам; несколько — выбор; ни одного — без водителя */

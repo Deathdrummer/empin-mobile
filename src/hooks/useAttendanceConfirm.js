@@ -1,32 +1,36 @@
 import { useState } from 'react';
 import Toast from 'react-native-toast-message';
 import { serverNow, submitAttendance, useAttendanceOutbox } from '../services/attendance';
-import { checkedCrew, confirmAllowed, confirmBody, confirmButton, pendingConfirm } from '../utils/attendance';
+import {
+  blockDrivers, checkedCrew, checkedDrivers, confirmAllowed, confirmBody, confirmButton, pendingConfirm,
+} from '../utils/attendance';
 import { getUserFacingError } from '../utils/userFacingError';
 
 /**
- * Подтверждение выхода смены и водителя (П-ЗД-39…43, П-СМ-10…13а) — в карточке задания и в окне согласования отчёта
- * (правки 14.12, задача 13). Подтверждающий снимает лишних (добавить нельзя) и нажимает «Подтвердить» (с 10:00, и без
- * связи — по серверным часам). block — блок выхода карточки задания, serverNowIso — серверное «сейчас» с поясом
+ * Подтверждение выхода смены и водителей (П-ЗД-39…43, П-СМ-10…13а) — в карточке задания и в окне согласования отчёта
+ * (правки 14.12, задачи 13, 15). Подтверждающий снимает лишних (добавить нельзя) и нажимает «Подтвердить» (с 10:00, и
+ * без связи — по серверным часам). block — блок выхода карточки задания, serverNowIso — серверное «сейчас» с поясом
  * организации; onChanged — блок из ответа сервера, onRefused — подтверждение не принято
  */
 export const useAttendanceConfirm = ({ block, taskId, staffId, serverNowIso, onChanged, onRefused }) => {
   const outbox = useAttendanceOutbox(staffId);
-  // Подтверждение без связи ждёт отправки: «Подтверждено» — у того, что подтверждали (состав, водитель)
-  const waiting = pendingConfirm(outbox, taskId);
+  // Подтверждение без связи ждёт отправки: «Подтверждено» — у того, что подтверждали (состав, водители)
+  const waiting = pendingConfirm(outbox, taskId, block);
   const pending = !!waiting;
   // Снятые подтверждающим: карточка перечитывается и при открытом блоке
   const [unchecked, setUnchecked] = useState([]);
-  const [driverChecked, setDriverChecked] = useState(true);
+  const [uncheckedDrivers, setUncheckedDrivers] = useState([]);
   const [busy, setBusy] = useState(false);
 
   const checked = checkedCrew(block, unchecked);
+  const driverIds = checkedDrivers(block, uncheckedDrivers);
   const nowMs = serverNow().getTime();
   const can = {
     brigade: confirmAllowed(block?.brigade, block, serverNowIso, nowMs),
-    driver: confirmAllowed(block?.driver, block, serverNowIso, nowMs),
+    // id водителей, которых можно подтвердить
+    drivers: blockDrivers(block).filter((driver) => confirmAllowed(driver, block, serverNowIso, nowMs)).map((driver) => driver.id),
   };
-  const button = confirmButton(block, !pending && (can.brigade || can.driver), pending, serverNowIso, nowMs);
+  const button = confirmButton(block, !pending && (can.brigade || can.drivers.length > 0), pending, serverNowIso, nowMs);
 
   /** Отправить подтверждение: ответ сервера ({data}), без связи — в очереди ({queued}); не принято — null и причина */
   const submit = async (body) => {
@@ -49,12 +53,12 @@ export const useAttendanceConfirm = ({ block, taskId, staffId, serverNowIso, onC
     pending,
     can,
     checked,
-    driverChecked,
+    checkedDrivers: driverIds,
     button,
     busy,
     toggle: (id) => setUnchecked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])),
-    toggleDriver: () => setDriverChecked((on) => !on),
+    toggleDriver: (id) => setUncheckedDrivers((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id])),
     submit,
-    confirm: () => submit(confirmBody(block, checked, driverChecked, can)),
+    confirm: () => submit(confirmBody(block, checked, driverIds, can)),
   };
 };

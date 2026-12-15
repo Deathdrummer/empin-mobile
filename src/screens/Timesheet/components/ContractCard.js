@@ -7,13 +7,13 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { CommentsIcon } from './CommentsIcon';
 import { ContractContextMenu } from './ContractContextMenu';
 import { useTheme, useThemedStyles } from '../../../theme';
-import { shortName, vehicleName, workTitle } from '../../../utils/tasks';
+import { shortName, taskVehicles, vehicleName, workTitle } from '../../../utils/tasks';
 import { reportMark } from '../../../utils/reports';
 
 const MENU_ITEM_HEIGHT = 50;
 
 /**
- * Карточка задания в плане-графике: объект (номер, название, титул), кто работает, техника, отчёт и что поставлено на
+ * Карточка задания в плане-графике: объект (номер, название, титул), кто работает, машины, отчёт и что поставлено на
  * день. Нажатие открывает задание, удержание — меню
  */
 export const ContractCard = ({ task, onOpenTask, onOpenChat, onEditTask, onCopyTask, onDeleteTask, deleting }) => {
@@ -112,12 +112,13 @@ export const ContractCard = ({ task, onOpenTask, onOpenChat, onEditTask, onCopyT
                   {isBrigade ? executor.name || 'Бригада' : shortName(executor?.name) || 'Сотрудник'}
                 </Text>
               </View>
-              {task.vehicle ? (
-                <View style={styles.detail}>
+              {/* Каждая машина — названием из ERP, без номера (правки 14.12, задача 15) */}
+              {taskVehicles(task).map((vehicle) => (
+                <View key={vehicle.id} style={styles.detail}>
                   <Ionicons name="car" size={16} color={theme.textSecondary} />
-                  <Text style={styles.detailText}>{vehicleName(task.vehicle)}</Text>
+                  <Text style={styles.detailText}>{vehicleName(vehicle)}</Text>
                 </View>
-              ) : null}
+              ))}
               {mark ? (
                 <View style={styles.detail}>
                   <Ionicons name={task.report?.missing ? 'alert-circle' : 'document-text-outline'} size={16} color={markColor} />

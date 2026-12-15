@@ -3,14 +3,15 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { DialogButton } from '../../components/ui/Dialog';
 import { Pill } from '../../components/ui/Pill';
-import { confirmedText, driverNote, personMarks, shiftChangedText, shiftMembers } from '../../utils/attendance';
-import { shortName, vehicleName } from '../../utils/tasks';
+import { blockDrivers, confirmedText, driverNote, personMarks, shiftChangedText, shiftMembers, vehicleRows } from '../../utils/attendance';
+import { shortName } from '../../utils/tasks';
 import { InfoRow } from './InfoRow';
 
 /**
- * Смена и водитель — в карточке задания и в окне согласования отчёта (П-ЗД-39…43; правки заказчика 14.12, задачи 12,
- * 13, 16): строка «Смена» с людьми бригады, строка «Водитель», кнопка «Подтвердить». shift — useAttendanceConfirm,
- * block — блок выхода карточки задания. Стили s — экрана: infoRow, memberRow, confirmRow и строки карточки
+ * Смена и техника — в карточке задания и в окне согласования отчёта (П-ЗД-39…43; правки заказчика 14.12, задачи 12,
+ * 13, 15, 16): строка «Смена» с людьми бригады, на каждую машину строки «Техника» и «Водитель», кнопка «Подтвердить».
+ * shift — useAttendanceConfirm, block — блок выхода карточки задания. Стили s — экрана: infoRow, memberRow, confirmRow
+ * и строки карточки
  */
 
 /** Флажок подтверждения — в колонке значков */
@@ -90,12 +91,12 @@ const ShiftMembers = ({ s, theme, block, shift }) => {
 
 /**
  * Строка «Водитель»: «Подтвердил <ФИО>» шильдиком, «Изменено: …» или статус; у подтверждающего — флажок. value —
- * водитель задания, warning — «Водитель не закреплён за этой машиной»
+ * водитель машины, warning — «Водитель не закреплён за этой машиной», driver — его запись в блоке выхода
  */
-export const DriverRow = ({ s, theme, value, warning, block, shift, border }) => {
-  const driver = block?.driver;
-  const waiting = !!shift.waiting?.driver;
-  const selectable = !!driver && shift.can.driver && !shift.pending;
+const DriverRow = ({ s, theme, value, warning, driver, shift, border }) => {
+  const waiting = !!driver && !!shift.waiting?.drivers.includes(driver.id);
+  const selectable = !!driver && shift.can.drivers.includes(driver.id) && !shift.pending;
+  const on = selectable && shift.checkedDrivers.includes(driver.id);
   const note = waiting ? { pill: null, text: 'Подтверждено' } : driverNote(driver);
   return (
     <InfoRow
@@ -103,10 +104,10 @@ export const DriverRow = ({ s, theme, value, warning, block, shift, border }) =>
       theme={theme}
       icon="person"
       color="#4E7A2B"
-      check={selectable ? <Check s={s} theme={theme} on={shift.driverChecked} /> : null}
-      onPress={selectable ? shift.toggleDriver : undefined}
+      check={selectable ? <Check s={s} theme={theme} on={on} /> : null}
+      onPress={selectable ? () => shift.toggleDriver(driver.id) : undefined}
       accessibilityRole={selectable ? 'checkbox' : undefined}
-      accessibilityState={selectable ? { checked: shift.driverChecked } : undefined}
+      accessibilityState={selectable ? { checked: on } : undefined}
       label="Водитель"
       value={value}
       pill={note.pill}
@@ -118,6 +119,28 @@ export const DriverRow = ({ s, theme, value, warning, block, shift, border }) =>
   );
 };
 
+/**
+ * Техника задания (задача 15): на каждую машину «Техника» и «Водитель» (vehicleRows), водитель блока без машины — одной
+ * строкой «Водитель». vehicles — taskVehicles той же карточки, что и block. В разделе окна отчёта (inCard) — строки через
+ * разделитель, без подписи «Техника»: она в заголовке раздела
+ */
+export const VehicleRows = ({ s, theme, vehicles, block, shift, inCard }) => vehicleRows(vehicles, blockDrivers(block)).map((row, index) => (
+  <React.Fragment key={row.key}>
+    {row.title ? (
+      <InfoRow s={s} theme={theme} icon="car" color="#4E7A2B" label={inCard ? null : 'Техника'} value={row.title} border={inCard && index > 0} />
+    ) : null}
+    <DriverRow
+      s={s}
+      theme={theme}
+      value={row.value}
+      warning={row.warning}
+      driver={row.driver}
+      shift={shift}
+      border={inCard && (index > 0 || !!row.title)}
+    />
+  </React.Fragment>
+));
+
 /** «Подтвердить» или неактивная «Подтвердить с 10:00»; подтверждать нечего или ждёт связи — ничего */
 export const ConfirmRow = ({ s, shift, button = shift.button }) => (button ? (
   <View style={s.confirmRow}>
@@ -126,32 +149,36 @@ export const ConfirmRow = ({ s, shift, button = shift.button }) => (button ? (
 ) : null);
 
 /**
- * Разделы «Смена» и «Техника» окна согласования отчёта (задача 13): те же строки, что в карточке задания; кнопка — после
- * техники, без техники — после смены. button — своя кнопка окна (reportConfirmButton), vehicle — машина задания
+ * Разделы «Смена» и «Техника» окна согласования отчёта (задачи 13, 15): те же строки, что в карточке задания; кнопка —
+ * после техники, без техники — после смены. button — своя кнопка окна (reportConfirmButton), vehicles — машины
+ * задания (reportVehicles)
  */
-export const ReportShiftSections = ({ s, theme, block, shift, vehicle, button }) => (
-  <>
-    {block?.brigade ? (
-      <>
-        <Text style={s.sectionTitle}>Смена</Text>
-        <View style={[s.card, s.cardNoGap]}>
-          <ShiftRow s={s} theme={theme} value={block.brigade.name} block={block} shift={shift} />
-          {!block.driver ? <ConfirmRow s={s} shift={shift} button={button} /> : null}
-        </View>
-      </>
-    ) : null}
-    {block?.driver ? (
-      <>
-        <Text style={s.sectionTitle}>Техника</Text>
-        <View style={[s.card, s.cardNoGap]}>
-          {vehicle ? <InfoRow s={s} theme={theme} icon="car" color="#4E7A2B" value={vehicleName(vehicle)} /> : null}
-          <DriverRow s={s} theme={theme} border={!!vehicle} value={shortName(block.driver.name)} block={block} shift={shift} />
-          <ConfirmRow s={s} shift={shift} button={button} />
-        </View>
-      </>
-    ) : null}
-  </>
-);
+export const ReportShiftSections = ({ s, theme, block, shift, vehicles, button }) => {
+  // Есть строки техники: машины задания или водители блока
+  const hasVehicles = vehicles.length > 0 || blockDrivers(block).length > 0;
+  return (
+    <>
+      {block?.brigade ? (
+        <>
+          <Text style={s.sectionTitle}>Смена</Text>
+          <View style={[s.card, s.cardNoGap]}>
+            <ShiftRow s={s} theme={theme} value={block.brigade.name} block={block} shift={shift} />
+            {!hasVehicles ? <ConfirmRow s={s} shift={shift} button={button} /> : null}
+          </View>
+        </>
+      ) : null}
+      {hasVehicles ? (
+        <>
+          <Text style={s.sectionTitle}>Техника</Text>
+          <View style={[s.card, s.cardNoGap]}>
+            <VehicleRows s={s} theme={theme} vehicles={vehicles} block={block} shift={shift} inCard />
+            <ConfirmRow s={s} shift={shift} button={button} />
+          </View>
+        </>
+      ) : null}
+    </>
+  );
+};
 
 const local = StyleSheet.create({
   // Шильдик — за ФИО, не помещается — на новой строке

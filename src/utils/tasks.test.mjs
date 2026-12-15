@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addDays, buildTaskPayload, canCreateOn, catalogWorkSections, currentToday, dayRange, daysBetween, describeHistoryEntry, driverForVehicle, filtersKey,
   filtersToParams, filterTags, formatDay, formatQuantity, formFromTask, isDriverAssigned, isOfflineError, nearDayLabel,
-  relativeDayLabel, shortName, taskOfChatEvent, unseenWarnings, validateForm, vehicleName, workTitle,
+  relativeDayLabel, shortName, taskOfChatEvent, taskVehicles, unseenWarnings, validateForm, vehicleName, vehicleSections, vehicleWithDriver, workTitle,
 } from './tasks.js';
 
 const me = (...rights) => ({ rights: rights.map((right) => ({ right })) });
@@ -104,7 +104,25 @@ test('история: изменения с «было → стало», при�
   assert.equal(describeHistoryEntry({ action: 'created', context: { copied_from: 5 } }).title, 'Создание копированием');
   assert.equal(describeHistoryEntry({ action: 'invited', after: { staff: { name: 'Кузнецов Олег Иванович' } } }).title, 'Приглашение: Кузнецов О. И.');
   assert.equal(describeHistoryEntry({ action: 'invite_revoked', before: { staff: { name: 'Кузнецов Олег' } } }).title, 'Отзыв приглашения: Кузнецов О.');
+  // Записи до списка машин
   assert.equal(describeHistoryEntry({ action: 'updated', fields: ['vehicle'], before: { vehicle: null }, after: { vehicle: { name: 'Кран', plate: 'А1' } } }).details[0], 'Техника: нет → Кран · А1');
+  assert.deepEqual(describeHistoryEntry({
+    action: 'updated', fields: ['vehicle', 'driver'], before: { vehicle: null, driver: null }, after: { vehicle: { name: 'Кран' }, driver: { name: 'Петров Пётр' } },
+  }).details, ['Техника: нет → Кран', 'Водитель: нет → Петров Пётр']);
+});
+
+test('история: машины задания списком — с номером и водителем, пусто — «нет» (задача 15)', () => {
+  const crane = { id: 2, name: 'Кран', plate: 'А1', driver: { id: 4, staff_id: 40, name: 'Петров Пётр Петрович', assigned: true } };
+  const kamaz = { id: 3, name: 'Камаз', plate: null, driver: null };
+  const entry = { action: 'updated', fields: ['vehicles'], before: { vehicles: [] }, after: { vehicles: [crane, kamaz] } };
+  assert.deepEqual(describeHistoryEntry(entry), {
+    title: 'Изменение: техника',
+    actor: 'Система',
+    details: ['Техника: нет → Кран · А1 · Петров П. П., Камаз'],
+  });
+  assert.equal(describeHistoryEntry({ ...entry, before: { vehicles: [kamaz] }, after: { vehicles: null } }).details[0], 'Техника: Камаз → нет');
+  assert.equal(vehicleWithDriver(crane), 'Кран · А1 · Петров П. П.');
+  assert.equal(vehicleWithDriver({ name: null, plate: null, driver: null }), 'Техника');
 });
 
 test('фильтры: параметры запроса, метки и ключ кэша не зависят от порядка', () => {
@@ -126,6 +144,22 @@ const task = {
   driver: { id: 4, staff_id: 40, name: 'Водитель' },
 };
 
+// Машины задания (задача 15): водитель — запись ERP «Водители» (id) и сотрудник (staff_id)
+const crane = { id: 2, name: 'Кран', plate: 'А1', driver: { id: 4, staff_id: 40, name: 'Водитель', assigned: true } };
+const kamaz = { id: 3, name: 'Камаз', plate: 'М819', driver: null };
+const withVehicles = { ...task, vehicle: crane, driver: crane.driver, vehicles: [crane, kamaz] };
+
+test('машины задания: новое поле, без него — прежние vehicle и driver (старый сервер, старая копия на телефоне)', () => {
+  assert.deepEqual(taskVehicles(withVehicles), [crane, kamaz]);
+  assert.deepEqual(taskVehicles(task), [{ id: 2, name: 'Кран', plate: 'А1', driver: { id: 4, staff_id: 40, name: 'Водитель' } }]);
+  assert.deepEqual(taskVehicles({ ...task, driver: undefined }), [{ id: 2, name: 'Кран', plate: 'А1', driver: null }]);
+  assert.deepEqual(taskVehicles({ ...task, vehicle: null, driver: null }), []);
+  assert.deepEqual(taskVehicles({ ...withVehicles, vehicles: [] }), []);
+  assert.deepEqual(taskVehicles(null), []);
+  assert.deepEqual(formFromTask(withVehicles).vehicles, [crane, kamaz]);
+  assert.deepEqual(formFromTask(null, '2026-11-18').vehicles, []);
+});
+
 test('форма: обязательные объект, дата и исполнитель; количества числом', () => {
   const form = formFromTask(null, '2026-11-18');
   assert.equal(validateForm(form), 'Выберите объект');
@@ -140,21 +174,54 @@ test('новое задание: только заполненное; личны
   const full = { ...formFromTask(task), date: '2026-11-18' };
   assert.deepEqual(buildTaskPayload(full), {
     object_id: 10, date: '2026-11-18', brigade_id: 3, text: 'Монтаж',
-    works: [{ work_type_id: 5, quantity: 100 }], vehicle_id: 2, driver_id: 4,
+    works: [{ work_type_id: 5, quantity: 100 }], vehicles: [{ vehicle_id: 2, driver_id: 4 }],
   });
+  // Несколько машин — по порядку, без водителя — driver_id: null
+  assert.deepEqual(buildTaskPayload({ ...form, vehicles: [kamaz, crane] }).vehicles, [{ vehicle_id: 3, driver_id: null }, { vehicle_id: 2, driver_id: 4 }]);
 });
 
-test('правка: только изменённые поля; смена объекта отправляет виды работ; техника — вместе с водителем', () => {
+test('правка: только изменённые поля; смена объекта отправляет виды работ', () => {
   const form = formFromTask(task);
   assert.deepEqual(buildTaskPayload(form, task), {});
   assert.deepEqual(buildTaskPayload({ ...form, works: [{ work_type_id: 5, quantity: '100,0' }] }, task), {});
   assert.deepEqual(buildTaskPayload({ ...form, date: '2026-11-19', text: 'Монтаж КТП' }, task), { date: '2026-11-19', text: 'Монтаж КТП' });
   assert.deepEqual(buildTaskPayload({ ...form, object: { id: 11 }, works: [] }, task), { object_id: 11, works: [] });
   assert.deepEqual(buildTaskPayload({ ...form, executor: { type: 'staff', staff_id: 9 } }, task), { executor_staff_id: 9 });
-  assert.deepEqual(buildTaskPayload({ ...form, vehicle: null, driver: null }, task), { vehicle_id: null, driver_id: null });
-  // Машина убрана — водитель уходит вместе с ней, даже если остался в форме
-  assert.deepEqual(buildTaskPayload({ ...form, vehicle: null }, task), { vehicle_id: null, driver_id: null });
-  assert.deepEqual(buildTaskPayload({ ...form, driver: null }, task), { vehicle_id: 2, driver_id: null });
+});
+
+test('правка техники: список целиком и по порядку, если изменился; убрали все — пустой список (задача 15)', () => {
+  const form = formFromTask(withVehicles);
+  assert.deepEqual(buildTaskPayload(form, withVehicles), {});
+  // Та же машина и тот же водитель, выбранные заново из справочника, — без изменений
+  const picked = { id: 3, name: 'Камаз', plate: 'М819', driver_ids: [], driver: null };
+  assert.deepEqual(buildTaskPayload({ ...form, vehicles: [crane, picked] }, withVehicles), {});
+  assert.deepEqual(buildTaskPayload({ ...form, vehicles: [kamaz, crane] }, withVehicles), {
+    vehicles: [{ vehicle_id: 3, driver_id: null }, { vehicle_id: 2, driver_id: 4 }],
+  });
+  assert.deepEqual(buildTaskPayload({ ...form, vehicles: [{ ...crane, driver: null }, kamaz] }, withVehicles), {
+    vehicles: [{ vehicle_id: 2, driver_id: null }, { vehicle_id: 3, driver_id: null }],
+  });
+  assert.deepEqual(buildTaskPayload({ ...form, vehicles: [crane] }, withVehicles), { vehicles: [{ vehicle_id: 2, driver_id: 4 }] });
+  assert.deepEqual(buildTaskPayload({ ...form, vehicles: [] }, withVehicles), { vehicles: [] });
+  // Задание с прежнего сервера: одна машина из vehicle и driver
+  assert.deepEqual(buildTaskPayload(formFromTask(task), task), {});
+  assert.deepEqual(buildTaskPayload({ ...formFromTask(task), vehicles: [] }, task), { vehicles: [] });
+});
+
+test('выбор машины: без машин других строк задания, отмечена машина этой строки (задача 15)', () => {
+  const fleet = {
+    vehicles: [{ id: 2, name: 'Кран', plate: 'А1', driver_ids: [4] }, { id: 3, name: 'Камаз', plate: null, driver_ids: [] }, { id: 5, name: 'Бурилка', driver_ids: [4, 6] }],
+    drivers: [{ id: 4, staff_id: 40, name: 'Петров Пётр' }, { id: 6, staff_id: 60, name: 'Сидоров Сидор' }],
+  };
+  const [added] = vehicleSections(fleet, [crane, kamaz], null);
+  assert.deepEqual(added.data.map((item) => [item.key, item.selected]), [[5, false]]);
+  assert.equal(added.data[0].subtitle, 'водитель: Петров П., Сидоров С.');
+  const [first] = vehicleSections(fleet, [crane, kamaz], 0);
+  assert.deepEqual(first.data.map((item) => [item.key, item.selected]), [[2, true], [5, false]]);
+  assert.deepEqual(first.data[0].subtitle, 'А1 · водитель: Петров П.');
+  const [second] = vehicleSections(fleet, [crane, kamaz], 1);
+  assert.deepEqual(second.data.map((item) => [item.key, item.selected, item.subtitle]), [[3, true, 'водитель не закреплён'], [5, false, 'водитель: Петров П., Сидоров С.']]);
+  assert.deepEqual(vehicleSections(null, [], null)[0].data, []);
 });
 
 test('водитель для машины: один закреплённый — сам, несколько — выбор, нет — без водителя (ИС-ЗД-06)', () => {

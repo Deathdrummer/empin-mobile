@@ -25,8 +25,8 @@ import {
   photoRemovable, photosLeft, queuedAfterReply, reportBody, reportFields, reportMode, reportPeople, reportStatusTitle,
   rowPlanText, rowsFrom, rowWarning, scaleText, staleReportReply, validateReport, workSections,
 } from '../../utils/reports';
-import { confirmBeforeApprove, reportConfirmButton } from '../../utils/attendance';
-import { dayLabelWithDate, executorTitle, formatQuantity, formatReadiness, formatStamp, isOfflineError, shortName, vehicleTitle } from '../../utils/tasks';
+import { confirmBeforeApprove, reportConfirmButton, reportVehicles } from '../../utils/attendance';
+import { dayLabelWithDate, executorTitle, formatQuantity, formatReadiness, formatStamp, isOfflineError, shortName, vehicleWithDriver } from '../../utils/tasks';
 import { resolveMediaUri } from '../../utils/mediaUri';
 import { getUserFacingError } from '../../utils/userFacingError';
 
@@ -147,9 +147,12 @@ export default function ReportScreen({ navigation, route }) {
   // Согласующий — и создатель, согласующий свой отчёт: всё, что видит согласующий (П-ФК-18, П-ФК-35а)
   const approverView = approving || !!buttons.approve;
   // Смена и техника с подтверждением выхода — только согласующему (задача 13)
-  const { block: shiftBlock, fresh: shiftFresh, ready: shiftReady, shift } = useReportShift({
+  const { block: shiftBlock, card: shiftCard, fresh: shiftFresh, ready: shiftReady, shift } = useReportShift({
     taskId, staffId, serverNowIso: me?.time?.now, enabled: approverView,
   });
+  // Машины с водителями — из той же карточки, что и блок выхода (задача 15); разделы «Смена» и «Техника» — после первой
+  // загрузки карточки, чтобы не показывать машины из перехода, пока она грузится
+  const vehicles = reportVehicles(shiftCard, task);
 
   const fail = (title, error) => Toast.show({
     type: 'error',
@@ -369,7 +372,7 @@ export default function ReportScreen({ navigation, route }) {
           {task?.object?.number ? <Text style={s.heroNumber}>{task.object.number}</Text> : null}
           <Text style={s.heroTitle}>{task?.object?.title || 'Объект'}</Text>
           <Text style={s.heroSub}>{`${dayLabelWithDate(task?.date, today)} · ${executorTitle(task?.executor)}`}</Text>
-          {task?.vehicle ? <Text style={s.heroSub}>{`${vehicleTitle(task.vehicle)}${task.driver?.name ? ` · ${shortName(task.driver.name)}` : ''}`}</Text> : null}
+          {vehicles.map((vehicle) => <Text key={vehicle.id} style={s.heroSub}>{vehicleWithDriver(vehicle)}</Text>)}
         </View>
 
         <View style={[s.card, s.cardNoGap]}>
@@ -396,7 +399,7 @@ export default function ReportScreen({ navigation, route }) {
           </View>
         )) : null}
 
-        {approverView ? <ReportShiftSections s={s} theme={theme} block={shiftBlock} shift={shift} vehicle={task?.vehicle} button={ownConfirm} /> : null}
+        {approverView && shiftReady ? <ReportShiftSections s={s} theme={theme} block={shiftBlock} shift={shift} vehicles={vehicles} button={ownConfirm} /> : null}
 
         <Text style={s.sectionTitle}>Виды работ</Text>
         <View style={[s.card, s.cardNoGap]}>

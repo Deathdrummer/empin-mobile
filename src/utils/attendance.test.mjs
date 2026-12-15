@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BADGE_FROM, changedText, confirmAllowed, confirmBeforeApprove, confirmBody, confirmButton, confirmedText, confirmOpen, crewText,
-  crewWindowOpen, dayState, driverNote, driverStatus, markChoices, markedBrigade, markTitle, markWindowOpen, memberNote, orgMinutes,
-  outboxDay, outboxRejectedTitle, pendingConfirm, personMarks, reportConfirmButton, shiftChangedText, shiftMembers, untilOrgTime,
+  BADGE_FROM, blockDrivers, changedText, checkedDrivers, confirmAllowed, confirmBeforeApprove, confirmBody, confirmButton, confirmedText,
+  confirmOpen, crewText, crewWindowOpen, dayState, driverNote, driverStatus, markChoices, markedBrigade, markTitle, markWindowOpen, memberNote,
+  orgMinutes, outboxDay, outboxRejectedTitle, pendingConfirm, personMarks, reportConfirmButton, reportVehicles, shiftChangedText, shiftMembers,
+  untilOrgTime, vehicleRows,
 } from './attendance.js';
 
 // Сервер в Москве (+03:00); телефон может быть в любом поясе — считаем по смещению из серверного «сейчас»
@@ -67,13 +68,43 @@ test('пометки для подтверждающего (П-СМ-11)', () => 
 test('тело подтверждения: снять можно, добавить нельзя; экранный список для работы без связи (П-СМ-13а)', () => {
   const block = {
     brigade: { can_confirm: true, crew: [{ id: 1 }, { id: 2 }, { id: 3, in_crew: false }] },
-    driver: { can_confirm: true },
+    driver: { id: 9, can_confirm: true },
+    drivers: [{ id: 9, can_confirm: true }],
   };
-  assert.deepEqual(confirmBody(block, [1, 3], true), { staff_ids: [1], shown_staff_ids: [1, 2], driver: true });
-  assert.deepEqual(confirmBody(block, [], false), { staff_ids: [], shown_staff_ids: [1, 2], driver: false });
+  assert.deepEqual(confirmBody(block, [1, 3], [9]), { staff_ids: [1], shown_staff_ids: [1, 2], driver_staff_ids: [9], driver: true });
+  assert.deepEqual(confirmBody(block, [], []), { staff_ids: [], shown_staff_ids: [1, 2], driver_staff_ids: [], driver: false });
   // Бригада уже подтверждена — подтверждается только водитель
-  assert.deepEqual(confirmBody({ brigade: { can_confirm: false, crew: [{ id: 1 }] }, driver: { can_confirm: true } }, [1], true),
-    { staff_ids: null, shown_staff_ids: null, driver: true });
+  assert.deepEqual(confirmBody({ brigade: { can_confirm: false, crew: [{ id: 1 }] }, drivers: [{ id: 9, can_confirm: true }] }, [1], [9]),
+    { staff_ids: null, shown_staff_ids: null, driver_staff_ids: [9], driver: true });
+  // Старый сервер: водитель один в прежнем поле — driver_staff_ids он отбросит, driver поймёт
+  assert.deepEqual(confirmBody({ brigade: null, driver: { id: 9, can_confirm: true } }, [], [9]),
+    { staff_ids: null, shown_staff_ids: null, driver_staff_ids: [9], driver: true });
+});
+
+test('несколько водителей: подтверждаются отмеченные из тех, кого можно; снятый — нет, появившийся позже — отмечен (задача 15)', () => {
+  const block = {
+    brigade: null,
+    driver: { id: 9, can_confirm: true },
+    drivers: [{ id: 9, can_confirm: true }, { id: 11, can_confirm: true }, { id: 12, can_confirm: false }],
+  };
+  assert.deepEqual(checkedDrivers(block, []), [9, 11, 12]);
+  assert.deepEqual(checkedDrivers(block, [11]), [9, 12]);
+  // Снят второй; третьего подтверждать нельзя (уже подтверждён или нет права) — его нет в теле
+  assert.deepEqual(confirmBody(block, [], checkedDrivers(block, [11]), { brigade: false, drivers: [9, 11] }),
+    { staff_ids: null, shown_staff_ids: null, driver_staff_ids: [9], driver: true });
+  // Сняты все — водитель не подтверждается и старым сервером
+  assert.deepEqual(confirmBody(block, [], checkedDrivers(block, [9, 11, 12])),
+    { staff_ids: null, shown_staff_ids: null, driver_staff_ids: [], driver: false });
+  // Перечитанный блок с новым водителем: снятые остаются снятыми, новый отмечен
+  assert.deepEqual(checkedDrivers({ drivers: [...block.drivers, { id: 13 }] }, [11]), [9, 12, 13]);
+});
+
+test('водители блока: новое поле, без него — прежнее driver (старый сервер, старая копия на телефоне)', () => {
+  assert.deepEqual(blockDrivers({ driver: { id: 9 }, drivers: [{ id: 9 }, { id: 11 }] }).map((d) => d.id), [9, 11]);
+  assert.deepEqual(blockDrivers({ driver: null, drivers: [] }), []);
+  assert.deepEqual(blockDrivers({ driver: { id: 9 } }).map((d) => d.id), [9]);
+  assert.deepEqual(blockDrivers({ brigade: {} }), []);
+  assert.deepEqual(blockDrivers(null), []);
 });
 
 test('плашка за прошлый день: вчерашняя отметка и состав не показываются, сегодняшняя очередь — да (П-СМ-03а, 20.11.2026)', () => {
@@ -152,7 +183,7 @@ test('без связи пустой видимый состав тоже под
   assert.equal(confirmAllowed(empty.brigade, empty, SERVER_NOW, at('10:30')), true);
   const notDeclared = { ...empty, brigade: part({ crew: [{ id: 3, in_crew: false }] }) };
   assert.equal(confirmAllowed(notDeclared.brigade, notDeclared, SERVER_NOW, at('10:30')), true);
-  assert.deepEqual(confirmBody(notDeclared, [], true, { brigade: true, driver: false }), { staff_ids: [], shown_staff_ids: [], driver: false });
+  assert.deepEqual(confirmBody(notDeclared, [], [], { brigade: true, drivers: [] }), { staff_ids: [], shown_staff_ids: [], driver_staff_ids: [], driver: false });
 });
 
 test('кнопка «Подтвердить»: с 10:00 — подпись до 10:00; после 10:00 неактивной «с 10:00» не бывает; в очереди — нет кнопки', () => {
@@ -173,15 +204,27 @@ test('кнопка «Подтвердить»: с 10:00 — подпись до 
 });
 
 test('подтверждение в очереди: «Подтверждено» — у того, что подтверждали (П-ЗД-42, П-СМ-21а)', () => {
+  const block = { drivers: [{ id: 40 }, { id: 50 }] };
   const outbox = [
     { kind: 'mark', taskId: null, body: {} },
-    { kind: 'confirm', taskId: 7, body: { staff_ids: null, shown_staff_ids: null, driver: true } },
-    { kind: 'confirm', taskId: '8', body: { staff_ids: [], shown_staff_ids: [], driver: false } },
+    { kind: 'confirm', taskId: 7, body: { staff_ids: null, shown_staff_ids: null, driver_staff_ids: [50], driver: true } },
+    { kind: 'confirm', taskId: '8', body: { staff_ids: [], shown_staff_ids: [], driver_staff_ids: [], driver: false } },
   ];
-  assert.deepEqual(pendingConfirm(outbox, 7), { brigade: false, driver: true });
-  assert.deepEqual(pendingConfirm(outbox, 8), { brigade: true, driver: false });
-  assert.equal(pendingConfirm(outbox, 9), null);
-  assert.equal(pendingConfirm(null, 7), null);
+  assert.deepEqual(pendingConfirm(outbox, 7, block), { brigade: false, drivers: [50] });
+  assert.deepEqual(pendingConfirm(outbox, 8, block), { brigade: true, drivers: [] });
+  assert.equal(pendingConfirm(outbox, 9, block), null);
+  assert.equal(pendingConfirm(null, 7, block), null);
+});
+
+test('запись очереди до списка водителей ({driver: true}) — водитель показанной машины, первый в блоке (задача 15)', () => {
+  const old = [{ kind: 'confirm', taskId: 7, body: { staff_ids: null, shown_staff_ids: null, driver: true } }];
+  assert.deepEqual(pendingConfirm(old, 7, { drivers: [{ id: 40 }, { id: 50 }] }), { brigade: false, drivers: [40] });
+  assert.deepEqual(pendingConfirm(old, 7, { driver: { id: 40 } }), { brigade: false, drivers: [40] });
+  // Водителей уже нет (технику убрали) — «Подтверждено» не у кого; сервер ответит «В задании нет водителя»
+  assert.deepEqual(pendingConfirm(old, 7, { drivers: [] }), { brigade: false, drivers: [] });
+  assert.deepEqual(pendingConfirm(old, 7, null), { brigade: false, drivers: [] });
+  const brigadeOnly = [{ kind: 'confirm', taskId: 7, body: { staff_ids: [1], shown_staff_ids: [1], driver: false } }];
+  assert.deepEqual(pendingConfirm(brigadeOnly, 7, { drivers: [{ id: 40 }] }), { brigade: true, drivers: [] });
 });
 
 test('сервер не принял действие без связи — заголовок по виду действия (п. 9.3)', () => {
@@ -224,7 +267,7 @@ test('люди смены: весь состав с состояниями, зе
     { id: 3, name: 'Петров Пётр', marked: false, pills: [], marks: [], checkable: false },
   ]);
   // Флажки — ровно те, кто уходит в подтверждение
-  assert.deepEqual(confirmBody(block, [1, 2], true, { brigade: true, driver: false }).shown_staff_ids,
+  assert.deepEqual(confirmBody(block, [1, 2], [], { brigade: true, drivers: [] }).shown_staff_ids,
     shiftMembers(block).filter((m) => m.checkable).map((m) => m.id));
   // Подтверждённая смена: засчитанные зелёные, без пометок у того, кто не подтверждает
   const confirmed = { brigade: { status: 'confirmed', crew: [person(5, 'Иванов Иван')], members: [{ ...person(5, 'Иванов Иван'), state: 'confirmed', not_confirmed_by: null }] } };
@@ -286,22 +329,29 @@ test('строка водителя: «Подтвердил» шильдиком
   assert.deepEqual(driverNote(null), { pill: null, text: null });
 });
 
-test('«Согласовать» сначала подтверждает выбранное, если можно и не ждёт связи (задача 13)', () => {
-  const block = { brigade: { crew: [{ id: 1 }, { id: 2 }, { id: 3, in_crew: false }] }, driver: { status: 'unconfirmed' } };
-  const both = { brigade: true, driver: true };
-  const driverOnly = { brigade: false, driver: true };
-  const shift = (can, checked, driverChecked, pending = false) => ({ can, checked, driverChecked, pending });
-  assert.deepEqual(confirmBeforeApprove(block, shift(both, [1], false), true), { staff_ids: [1], shown_staff_ids: [1, 2], driver: false });
-  assert.deepEqual(confirmBeforeApprove(block, shift(both, [], false), true), { staff_ids: [], shown_staff_ids: [1, 2], driver: false });
-  assert.deepEqual(confirmBeforeApprove(block, shift(driverOnly, [], true), true), { staff_ids: null, shown_staff_ids: null, driver: true });
-  // Смену подтверждать нельзя, водителя сняли — подтверждать нечего (сервер ответил бы «Нечего подтверждать»)
-  assert.equal(confirmBeforeApprove(block, shift(driverOnly, [], false), true), null);
+test('«Согласовать» сначала подтверждает выбранное, если можно и не ждёт связи (задачи 13, 15)', () => {
+  const block = {
+    brigade: { crew: [{ id: 1 }, { id: 2 }, { id: 3, in_crew: false }] },
+    driver: { id: 9, status: 'unconfirmed' },
+    drivers: [{ id: 9, status: 'unconfirmed' }, { id: 11, status: 'unconfirmed' }],
+  };
+  const both = { brigade: true, drivers: [9, 11] };
+  const driversOnly = { brigade: false, drivers: [9, 11] };
+  const shift = (can, checked, checkedDrivers, pending = false) => ({ can, checked, checkedDrivers, pending });
+  assert.deepEqual(confirmBeforeApprove(block, shift(both, [1], []), true),
+    { staff_ids: [1], shown_staff_ids: [1, 2], driver_staff_ids: [], driver: false });
+  assert.deepEqual(confirmBeforeApprove(block, shift(both, [], [11]), true),
+    { staff_ids: [], shown_staff_ids: [1, 2], driver_staff_ids: [11], driver: true });
+  assert.deepEqual(confirmBeforeApprove(block, shift(driversOnly, [], [9, 11]), true),
+    { staff_ids: null, shown_staff_ids: null, driver_staff_ids: [9, 11], driver: true });
+  // Смену подтверждать нельзя, водителей сняли — подтверждать нечего (сервер ответил бы «Нечего подтверждать»)
+  assert.equal(confirmBeforeApprove(block, shift(driversOnly, [], []), true), null);
   // Подтверждать нельзя (нет права, уже подтверждено, до 10:00) или прежнее ждёт связи — только согласование
-  assert.equal(confirmBeforeApprove(block, shift({ brigade: false, driver: false }, [1], true), true), null);
-  assert.equal(confirmBeforeApprove(block, shift(both, [1], true, true), true), null);
-  assert.equal(confirmBeforeApprove(null, shift(both, [], true), true), null);
+  assert.equal(confirmBeforeApprove(block, shift({ brigade: false, drivers: [] }, [1], [9]), true), null);
+  assert.equal(confirmBeforeApprove(block, shift(both, [1], [9], true), true), null);
+  assert.equal(confirmBeforeApprove(null, shift(both, [], [9]), true), null);
   // Блок из сохранённой карточки: состав мог измениться — согласование без подтверждения
-  assert.equal(confirmBeforeApprove(block, shift(both, [1], true), false), null);
+  assert.equal(confirmBeforeApprove(block, shift(both, [1], [9]), false), null);
 });
 
 test('своя кнопка «Подтвердить» в окне отчёта — когда «Согласовать» нет, неактивна или блок не с сервера (задача 13)', () => {
@@ -312,4 +362,44 @@ test('своя кнопка «Подтвердить» в окне отчёта 
   assert.equal(reportConfirmButton(now, true, false), now);
   assert.equal(reportConfirmButton(later, true, true), later);
   assert.equal(reportConfirmButton(null, false, false), null);
+});
+
+// Машины задания (задача 15): у водителя машины id — запись ERP «Водители», staff_id — сотрудник; в блоке выхода id — сотрудник
+const crane = { id: 2, name: 'Кран', plate: 'А1', driver: { id: 4, staff_id: 40, name: 'Исиков Кирилл Владимирович', assigned: true } };
+const kamaz = { id: 3, name: 'Камаз 819', plate: 'М819', driver: { id: 5, staff_id: 50, name: 'Гайдов Антон', assigned: false } };
+const drill = { id: 6, name: 'БКМ', plate: null, driver: null };
+const entry = (id, extra = {}) => ({ id, name: `Сотрудник ${id}`, status: 'unconfirmed', ...extra });
+
+test('техника: на каждую машину «Техника» без номера и «Водитель» со своей записью блока (задача 15)', () => {
+  const rows = vehicleRows([crane, kamaz, drill], [entry(40), entry(50, { status: 'confirmed' })]);
+  assert.deepEqual(rows.map((row) => [row.key, row.title, row.value, row.warning, row.driver?.id ?? null]), [
+    ['v2', 'Кран', 'Исиков К. В.', null, 40],
+    ['v3', 'Камаз 819', 'Гайдов А.', 'Водитель не закреплён за этой машиной', 50],
+    ['v6', 'БКМ', 'Без водителя', null, null],
+  ]);
+  assert.equal(rows[1].driver.status, 'confirmed');
+  // Блока выхода нет (нет ни бригады, ни водителей) или он ещё не загружен — строки без статусов и флажков
+  assert.deepEqual(vehicleRows([crane], blockDrivers(null)).map((row) => [row.value, row.driver]), [['Исиков К. В.', null]]);
+  assert.deepEqual(vehicleRows([], []), []);
+});
+
+test('техника: один водитель на двух машинах — статус и флажок у первой; водитель блока без машины — своей строкой (задача 15)', () => {
+  const twice = vehicleRows([crane, { ...kamaz, driver: { ...crane.driver, assigned: false } }], [entry(40)]);
+  assert.deepEqual(twice.map((row) => [row.title, row.value, row.driver?.id ?? null]), [['Кран', 'Исиков К. В.', 40], ['Камаз 819', 'Исиков К. В.', null]]);
+  // Список машин устарел, а блок свежий: водитель всё равно виден — флажок не стоит у того, кого нет на экране
+  const stale = vehicleRows([crane], [entry(40), entry(50, { name: 'Гайдов Антон Викторович' })]);
+  assert.deepEqual(stale.map((row) => [row.key, row.title, row.value, row.driver?.id ?? null]), [['v2', 'Кран', 'Исиков К. В.', 40], ['d50', null, 'Гайдов А. В.', 50]]);
+  // Старый сервер: одна машина из прежних полей, водитель блока — из прежнего driver
+  const old = { vehicle: { id: 2, name: 'Кран', plate: 'А1' }, driver: crane.driver };
+  assert.deepEqual(vehicleRows(reportVehicles(null, old), blockDrivers({ driver: entry(40) })).map((row) => row.driver?.id), [40]);
+});
+
+test('окно согласования: машины из карточки, с которой пришёл блок выхода; карточки нет — из перехода (задача 15)', () => {
+  const opened = { id: 1, vehicles: [crane] };
+  const card = { task: { id: 1, vehicles: [crane, kamaz] }, attendance: { drivers: [entry(40), entry(50)] } };
+  assert.deepEqual(reportVehicles(card, opened), [crane, kamaz]);
+  // Строка у каждого водителя блока, у каждого — своя машина
+  assert.deepEqual(vehicleRows(reportVehicles(card, opened), blockDrivers(card.attendance)).map((row) => [row.title, row.driver.id]), [['Кран', 40], ['Камаз 819', 50]]);
+  assert.deepEqual(reportVehicles(null, opened), [crane]);
+  assert.deepEqual(reportVehicles(null, undefined), []);
 });

@@ -15,18 +15,18 @@ import { confirmRefreshDelay } from '../../utils/attendance';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
   describeHistoryEntry, executorTitle, formatDay, formatDayShort, formatReadiness, formatStamp, hasRight, isOfflineError, nearDayLabel,
-  objectTitle, RIGHT, shortName, vehicleName, workTitle,
+  objectTitle, RIGHT, shortName, taskVehicles, workTitle,
 } from '../../utils/tasks';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
 import { useAttendanceConfirm } from '../../hooks/useAttendanceConfirm';
 import { PickerSheet } from './PickerSheet';
 import { InfoRow } from './InfoRow';
-import { ConfirmRow, DriverRow, ShiftRow } from './AttendanceBlock';
+import { ConfirmRow, ShiftRow, VehicleRows } from './AttendanceBlock';
 import { TaskReportSection } from '../Reports/TaskReportSection';
 
 /**
  * Карточка задания (п. 6.4; правки заказчика 14.12.2026) — шторка, закрывается свайпом вниз: объект, день, начальник
- * участка, смена бригады с людьми или ответственный, техника и водитель с подтверждением выхода, содержание с видами
+ * участка, смена бригады с людьми или ответственный, машины с водителями и подтверждением выхода, содержание с видами
  * работ, отчёт и шкалы, участники (право 7), история
  */
 export default function TaskScreen({ navigation, route }) {
@@ -112,7 +112,7 @@ export default function TaskScreen({ navigation, route }) {
     if (Number(item.taskId) === Number(taskId) && result?.attendance) setAttendance(result.attendance);
     load();
   }), [taskId, load]);
-  // Подтверждение выхода смены и водителя — в строках «Смена» и «Водитель» (правки 14.12, задачи 12, 13)
+  // Подтверждение выхода смены и водителей — в строках «Смена» и «Водитель» (правки 14.12, задачи 12, 13, 15)
   const shift = useAttendanceConfirm({
     block: attendance,
     taskId,
@@ -219,7 +219,7 @@ export default function TaskScreen({ navigation, route }) {
     );
   }
 
-  const { object, executor, creator, vehicle, driver } = task;
+  const { object, executor, creator } = task;
   const works = task.works || [];
   const dayLabel = nearDayLabel(task.date, today);
 
@@ -282,19 +282,8 @@ export default function TaskScreen({ navigation, route }) {
               {attendance?.brigade ? <ShiftRow s={s} theme={theme} label="Смена" value={attendance.brigade.name} block={attendance} shift={shift} /> : null}
             </>
           )}
-          {vehicle ? (
-            <>
-              <InfoRow s={s} theme={theme} icon="car" color="#4E7A2B" label="Техника" value={vehicleName(vehicle)} />
-              <DriverRow
-                s={s}
-                theme={theme}
-                value={driver?.name ? shortName(driver.name) : 'Без водителя'}
-                warning={driver && driver.assigned === false ? 'Водитель не закреплён за этой машиной' : null}
-                block={attendance}
-                shift={shift}
-              />
-            </>
-          ) : null}
+          {/* На каждую машину «Техника» и «Водитель», кнопка одна — после всех (задача 15) */}
+          <VehicleRows s={s} theme={theme} vehicles={taskVehicles(task)} block={attendance} shift={shift} />
           <ConfirmRow s={s} shift={shift} />
         </View>
 
