@@ -1,33 +1,38 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import Toast from 'react-native-toast-message';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../../theme';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import {
-  cachedTask, emitTasksChanged, forgetTask, productionAPI, saveTask, setCopiedTask, subscribeAccessChanged, useProductionMe, useToday,
+  cachedTask, emitTasksChanged, forgetTask, productionAPI, saveTask, setCopiedTask, subscribeAccessChanged, useCopiedTask,
+  useProductionMe, useToday,
 } from '../../services/production';
 import { serverNow, subscribeAttendanceResult } from '../../services/attendance';
 import { confirmRefreshDelay } from '../../utils/attendance';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
-  describeHistoryEntry, executorSubtitle, executorTitle, formatDay, formatDayShort, formatQuantity, formatReadiness, formatStamp,
-  hasRight, isOfflineError, objectTitle, relativeDayLabel, RIGHT, shortName, vehicleTitle,
+  describeHistoryEntry, executorTitle, formatDay, formatDayShort, formatReadiness, formatStamp, hasRight, isOfflineError, nearDayLabel,
+  objectTitle, RIGHT, shortName, vehicleName, workTitle,
 } from '../../utils/tasks';
+import { useAfterModalClose } from '../../hooks/useAfterModalClose';
 import { PickerSheet } from './PickerSheet';
 import { AttendanceBlock } from './AttendanceBlock';
 import { TaskReportSection } from '../Reports/TaskReportSection';
 
 /**
- * Карточка задания (п. 6.4): объект с готовностью, дата, исполнитель, создатель, содержание, виды работ, техника и
- * водитель, участники (право 7), история изменений и исполнителей
+ * Карточка задания (п. 6.4; правки заказчика 14.12.2026) — шторка, закрывается свайпом вниз: объект, день, начальник
+ * участка, исполнитель, техника и водитель, содержание с видами работ, отчёт и шкалы, участники (право 7), история
  */
 export default function TaskScreen({ navigation, route }) {
   const { taskId, task: preview } = route.params || {};
   const theme = useTheme();
   const s = styles(theme);
+  const insets = useSafeAreaInsets();
+  const copied = useCopiedTask();
+  const { closeThen, onDismiss } = useAfterModalClose();
   const [task, setTask] = useState(preview || null);
   const [invites, setInvites] = useState(null);
   const [history, setHistory] = useState([]);
@@ -116,11 +121,6 @@ export default function TaskScreen({ navigation, route }) {
     position: 'top',
   });
 
-  const copy = () => {
-    setCopiedTask(task);
-    Toast.show({ type: 'success', text1: 'Задание скопировано', position: 'top' });
-  };
-
   const remove = async () => {
     setBusy(true);
     try {
@@ -128,8 +128,7 @@ export default function TaskScreen({ navigation, route }) {
       await productionAPI.deleteTask(task.id, deleteChoice ? readinessChoice : null);
       forgetTask(task.id);
       emitTasksChanged([task.date]);
-      setDeleting(false);
-      navigation.goBack();
+      closeThen(() => setDeleting(false), () => navigation.goBack());
     } catch (error) {
       showError('Не удалось удалить', error, 'Нет связи');
     } finally {
@@ -184,20 +183,14 @@ export default function TaskScreen({ navigation, route }) {
       .map((person) => ({ key: person.id, id: person.id, title: person.name, subtitle: person.position, search: person.name })),
   }], [staff, invitedIds]);
 
-  const topBar = (
-    <View style={[s.topBar, scrolled && s.topBarScrolled]}>
-      <Pressable onPress={() => navigation.goBack()} hitSlop={10} style={s.back} accessibilityLabel="Назад">
-        <Ionicons name="chevron-back" size={28} color={theme.accent} />
-      </Pressable>
-      <Text style={s.topTitle}>Задание</Text>
-      <View style={s.back}>{busy ? <ActivityIndicator color={theme.accent} /> : null}</View>
-    </View>
-  );
+  // Шторка (formSheet) ждёт ровно два элемента: шапку (collapsable={false}) и ScrollView — тогда react-native-screens
+  // ставит ScrollView под шапкой, а не на всю высоту
+  const grabber = <View collapsable={false} style={[s.top, scrolled && s.topScrolled]}><View style={s.grabber} /></View>;
 
   if (!task) {
     return (
-      <SafeAreaView style={s.container} edges={['top']}>
-        {topBar}
+      <View style={s.container}>
+        {grabber}
         {state === 'loading' ? <ActivityIndicator style={s.loader} size="large" color={theme.accent} /> : (
           <View style={s.stub}>
             <Ionicons name={state === 'gone' ? 'lock-closed-outline' : 'cloud-offline-outline'} size={44} color={theme.textMuted} />
@@ -211,17 +204,20 @@ export default function TaskScreen({ navigation, route }) {
             ) : null}
           </View>
         )}
-      </SafeAreaView>
+      </View>
     );
   }
 
-  const { object, executor, creator, vehicle, driver, works } = task;
+  const { object, executor, creator, vehicle, driver } = task;
+  const works = task.works || [];
+  const dayLabel = nearDayLabel(task.date, today);
 
   return (
-    <SafeAreaView style={s.container} edges={['top']}>
-      {topBar}
+    <>
+      {grabber}
       <ScrollView
-        contentContainerStyle={s.content}
+        contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 24 }]}
+        nestedScrollEnabled
         scrollEventThrottle={32}
         onScroll={(event) => setScrolled(event.nativeEvent.contentOffset.y > 4)}
       >
@@ -239,75 +235,61 @@ export default function TaskScreen({ navigation, route }) {
         ) : null}
 
         <View style={s.hero}>
-          {object?.number ? <Text style={s.heroNumber}>{object.number}</Text> : null}
-          <Text style={s.heroTitle}>{object?.title || 'Объект'}</Text>
+          <View style={s.heroHead}>
+            <Text style={s.heroTitle}>{object?.title || 'Объект'}</Text>
+            {object?.number ? <Text style={s.heroNumber}>{object.number}</Text> : null}
+          </View>
           {object?.titul ? <Text style={s.heroSub}>{object.titul}</Text> : null}
         </View>
 
-        <View style={s.card}>
-          <InfoRow s={s} theme={theme} icon="location" color="#5B6B8C" title={object?.locality || 'Расположение не указано'} subtitle="Расположение" />
-          <InfoRow
-            s={s}
-            theme={theme}
-            border
-            icon="person"
-            color="#2F8A6C"
-            title={object?.responsible?.name ? shortName(object.responsible.name) : 'Не назначен'}
-            subtitle="Ответственный начальник участка"
-          />
+        <View style={s.day}>
+          <Text style={s.date}>{`${formatDayShort(task.date, today)}, ${formatDay(task.date, today).weekDay}`}</Text>
+          {dayLabel ? (
+            <View style={[s.dayPill, task.date === today && s.todayPill]}>
+              <Text style={[s.dayPillText, task.date === today && s.todayPillText]}>{dayLabel}</Text>
+            </View>
+          ) : null}
         </View>
 
-        <View style={s.card}>
-          <InfoRow s={s} theme={theme} icon="calendar" color={theme.accent} title={relativeDayLabel(task.date, today)} subtitle={relativeDayLabel(task.date, today) === formatDayShort(task.date, today) ? formatDay(task.date, today).weekDay : formatDayShort(task.date, today)} />
+        <View>
+          <InfoRow s={s} theme={theme} icon="location" color="#5B6B8C" label="Расположение" value={object?.locality || 'Не указано'} />
+          <InfoRow s={s} theme={theme} icon="person" color="#2F8A6C" label="Начальник участка" value={object?.responsible?.name ? shortName(object.responsible.name) : 'Не назначен'} />
           <InfoRow
             s={s}
             theme={theme}
-            border
             icon={executor?.type === 'brigade' ? 'people' : 'person'}
             color="#1F7FA8"
-            title={executorTitle(executor)}
-            subtitle={executorSubtitle(executor)}
+            label={executor?.type === 'brigade' ? 'Бригада' : 'Исполнитель'}
+            value={executor?.type === 'brigade' ? executorTitle(executor) : shortName(executor?.name) || executorTitle(executor)}
+            sub={executor?.foreman?.name ? `Бригадир: ${shortName(executor.foreman.name)}` : null}
           />
-          <InfoRow s={s} theme={theme} border icon="create" color="#8A5BB0" title={creator?.name ? shortName(creator.name) : 'Не указан'} subtitle="Создатель задания" />
-        </View>
-
-        <Text style={s.sectionTitle}>Задание</Text>
-        <View style={[s.card, s.cardNoGap]}>
-          <Text style={[s.taskText, !task.text && s.muted]}>{task.text || 'Текст не задан'}</Text>
-        </View>
-
-        {works?.length ? (
-          <>
-            <Text style={s.sectionTitle}>Виды работ</Text>
-            <View style={[s.card, s.cardNoGap]}>
-              {works.map((work, index) => (
-                <View key={work.work_type_id} style={[s.row, index > 0 && s.rowBorder]}>
-                  <Text style={[s.rowTitle, s.flex]}>{work.name || 'Вид работ'}</Text>
-                  <Text style={s.quantity}>{formatQuantity(work.quantity, work.unit)}</Text>
-                </View>
-              ))}
-            </View>
-          </>
-        ) : null}
-
-        {vehicle ? (
-          <>
-            <Text style={s.sectionTitle}>Техника</Text>
-            <View style={[s.card, s.cardNoGap]}>
-              <InfoRow s={s} theme={theme} icon="car" color="#4E7A2B" title={vehicleTitle(vehicle)} subtitle="Машина" />
+          {vehicle ? (
+            <>
+              <InfoRow s={s} theme={theme} icon="car" color="#4E7A2B" label="Техника" value={vehicleName(vehicle)} />
               <InfoRow
                 s={s}
                 theme={theme}
-                border
                 icon="person"
                 color="#4E7A2B"
-                title={driver?.name ? shortName(driver.name) : 'Без водителя'}
-                subtitle={driver && driver.assigned === false ? 'Водитель не закреплён за этой машиной' : 'Водитель'}
+                label="Водитель"
+                value={driver?.name ? shortName(driver.name) : 'Без водителя'}
+                sub={driver && driver.assigned === false ? 'Водитель не закреплён за этой машиной' : null}
                 warning={driver && driver.assigned === false}
               />
+            </>
+          ) : null}
+        </View>
+
+        <Text style={s.sectionTitle}>Задание</Text>
+        <View style={[s.card, s.cardNoGap, s.assignment]}>
+          {works.map((work) => (
+            <View key={work.work_type_id} style={s.work}>
+              <Text style={s.workText}>{workTitle(work)}</Text>
             </View>
-          </>
-        ) : null}
+          ))}
+          {task.text || !works.length ? <Text style={[s.taskText, !task.text && s.muted]}>{task.text || 'Текст не задан'}</Text> : null}
+          {creator?.name ? <Text style={s.rowSub}>{`Создал: ${shortName(creator.name)}`}</Text> : null}
+        </View>
 
         <AttendanceBlock
           s={s}
@@ -335,7 +317,10 @@ export default function TaskScreen({ navigation, route }) {
 
         {invites !== null ? (
           <>
-            <Text style={s.sectionTitle}>Приглашённые в задание</Text>
+            <View style={s.sectionHead}>
+              <Text style={s.sectionTitle}>Приглашённые в задание</Text>
+              {busy && !deleting ? <ActivityIndicator size="small" color={theme.accent} /> : null}
+            </View>
             <View style={[s.card, s.cardNoGap]}>
               {invites.map((item, index) => (
                 <View key={item.staff?.id} style={[s.row, index > 0 && s.rowBorder]}>
@@ -386,7 +371,14 @@ export default function TaskScreen({ navigation, route }) {
         {canAct && (abilities.copy || abilities.edit) ? (
           <View style={[s.card, s.actionsCard]}>
             {abilities.copy ? (
-              <ActionRow s={s} theme={theme} icon="copy-outline" title="Копировать" subtitle="Объект и исполнитель — на другой день" onPress={copy} />
+              <ActionRow
+                s={s}
+                theme={theme}
+                icon={copied?.id === task.id ? 'checkmark' : 'copy-outline'}
+                title={copied?.id === task.id ? 'Скопировано' : 'Копировать'}
+                subtitle="Объект и исполнитель — на другой день"
+                onPress={() => setCopiedTask(task)}
+              />
             ) : null}
             {abilities.edit ? (
               <ActionRow
@@ -406,57 +398,58 @@ export default function TaskScreen({ navigation, route }) {
             <ActionRow s={s} theme={theme} icon="trash-outline" title="Удалить задание" danger onPress={() => setDeleting(true)} />
           </View>
         ) : null}
+        <PickerSheet
+          visible={inviting}
+          title="Пригласить в задание"
+          sections={staffSections}
+          loading={inviting && !staff}
+          searchPlaceholder="Фамилия или имя"
+          emptyText="Некого пригласить"
+          onSelect={invite}
+          onClose={() => setInviting(false)}
+        />
+
+        <Dialog
+          visible={deleting}
+          onClose={() => setDeleting(false)}
+          onDismiss={onDismiss}
+          title="Удалить задание?"
+          message={report ? `${objectTitle(object)}\nОтчёт будет удалён` : objectTitle(object)}
+          buttons={(
+            <>
+              <DialogButton title="Отмена" onPress={() => setDeleting(false)} />
+              <DialogButton title="Удалить" variant="danger" onPress={remove} loading={busy} />
+            </>
+          )}
+        >
+          {deleteChoice ? (
+            <View style={s.choice}>
+              {[
+                ['keep', `Оставить готовность ${formatReadiness(deleteChoice.current) || ''}`],
+                ['restore', `Вернуть прежнюю: ${formatReadiness(deleteChoice.previous) || 'не задана'}`],
+              ].map(([key, title]) => (
+                <Pressable key={key} style={s.choiceRow} onPress={() => setReadinessChoice(key)} accessibilityRole="radio" accessibilityState={{ checked: readinessChoice === key }}>
+                  <Ionicons name={readinessChoice === key ? 'radio-button-on' : 'radio-button-off'} size={22} color={readinessChoice === key ? theme.accent : theme.textMuted} />
+                  <Text style={[s.rowTitle, s.flex]}>{title}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+        </Dialog>
       </ScrollView>
-
-      <PickerSheet
-        visible={inviting}
-        title="Пригласить в задание"
-        sections={staffSections}
-        loading={inviting && !staff}
-        searchPlaceholder="Фамилия или имя"
-        emptyText="Некого пригласить"
-        onSelect={invite}
-        onClose={() => setInviting(false)}
-      />
-
-      <Dialog
-        visible={deleting}
-        onClose={() => setDeleting(false)}
-        title="Удалить задание?"
-        message={report ? `${objectTitle(object)}\nОтчёт будет удалён` : objectTitle(object)}
-        buttons={(
-          <>
-            <DialogButton title="Отмена" onPress={() => setDeleting(false)} />
-            <DialogButton title="Удалить" variant="danger" onPress={remove} loading={busy} />
-          </>
-        )}
-      >
-        {deleteChoice ? (
-          <View style={s.choice}>
-            {[
-              ['keep', `Оставить готовность ${formatReadiness(deleteChoice.current) || ''}`],
-              ['restore', `Вернуть прежнюю: ${formatReadiness(deleteChoice.previous) || 'не задана'}`],
-            ].map(([key, title]) => (
-              <Pressable key={key} style={s.choiceRow} onPress={() => setReadinessChoice(key)} accessibilityRole="radio" accessibilityState={{ checked: readinessChoice === key }}>
-                <Ionicons name={readinessChoice === key ? 'radio-button-on' : 'radio-button-off'} size={22} color={readinessChoice === key ? theme.accent : theme.textMuted} />
-                <Text style={[s.rowTitle, s.flex]}>{title}</Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-      </Dialog>
-    </SafeAreaView>
+    </>
   );
 }
 
-const InfoRow = ({ s, theme, icon, color, title, subtitle, border, warning }) => (
-  <View style={[s.row, border && s.rowBorder]}>
+const InfoRow = ({ s, theme, icon, color, label, value, sub, warning }) => (
+  <View style={s.infoRow}>
     <View style={[s.rowIcon, { backgroundColor: color }]}>
       <Ionicons name={icon} size={16} color="#FFFFFF" />
     </View>
     <View style={s.rowBody}>
-      <Text style={s.rowTitle}>{title}</Text>
-      {subtitle ? <Text style={[s.rowSub, warning && { color: theme.accentText }]}>{subtitle}</Text> : null}
+      <Text style={s.rowLabel}>{label}</Text>
+      <Text style={s.rowTitle}>{value}</Text>
+      {sub ? <Text style={[s.rowSub, warning && { color: theme.accentText }]}>{sub}</Text> : null}
     </View>
     {warning ? <Ionicons name="warning" size={18} color={theme.accentText} /> : null}
   </View>
@@ -473,38 +466,49 @@ const ActionRow = ({ s, theme, icon, title, subtitle, onPress, border, danger })
 );
 
 const styles = (theme) => StyleSheet.create({
-  container: { flex: 1, backgroundColor: theme.dark ? theme.background : theme.surfaceAlt },
-  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 6, height: 50 },
-  topBarScrolled: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.separator },
-  back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  topTitle: { fontSize: 17, fontWeight: '600', color: theme.text },
+  container: { flex: 1, backgroundColor: theme.sheet },
+  top: { alignItems: 'center', paddingTop: 8, paddingBottom: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: 'transparent' },
+  topScrolled: { borderBottomColor: theme.separator },
+  grabber: { width: 38, height: 5, borderRadius: 3, backgroundColor: theme.separator },
   loader: { marginTop: 80 },
   stub: { alignItems: 'center', gap: 12, paddingHorizontal: 32, marginTop: 80 },
   stubText: { fontSize: 15, color: theme.textSecondary, textAlign: 'center', lineHeight: 21 },
   heroAction: { marginTop: 4, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 14, backgroundColor: theme.accentSoft },
   heroActionText: { fontSize: 14, fontWeight: '600', color: theme.accentText },
-  content: { paddingHorizontal: 16, paddingBottom: 40 },
+  content: { paddingHorizontal: 16 },
   notice: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', padding: 12, borderRadius: 14, backgroundColor: theme.fill, marginTop: 8 },
   noticeText: { flex: 1, fontSize: 14, lineHeight: 19, color: theme.textSecondary },
-  hero: { alignItems: 'center', paddingVertical: 12, gap: 4 },
-  heroNumber: { fontSize: 15, fontWeight: '700', color: theme.accentText },
-  heroTitle: { fontSize: 22, fontWeight: '700', color: theme.text, textAlign: 'center' },
-  heroSub: { fontSize: 14, color: theme.textSecondary, textAlign: 'center' },
+  hero: { paddingTop: 8, gap: 8 },
+  heroHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  heroNumber: { fontSize: 20, lineHeight: 26, fontWeight: '700', color: theme.text },
+  heroTitle: { flex: 1, fontSize: 20, lineHeight: 26, fontWeight: '600', color: theme.text },
+  heroSub: { fontSize: 14, lineHeight: 19, color: theme.textSecondary },
+  day: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 18, marginBottom: 6 },
+  date: { flex: 1, fontSize: 18, fontWeight: '600', color: theme.text },
+  dayPill: { borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, backgroundColor: theme.surfaceAlt },
+  todayPill: { backgroundColor: theme.accent },
+  dayPillText: { fontSize: 13, fontWeight: '700', color: theme.text },
+  todayPillText: { color: theme.onAccent },
+  infoRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
+  sectionHead: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', paddingRight: 4 },
   sectionTitle: { fontSize: 13, fontWeight: '600', color: theme.textSecondary, marginTop: 22, marginBottom: 8, marginLeft: 4 },
-  sectionHint: { fontSize: 13, color: theme.textMuted, marginTop: 8, marginHorizontal: 4, lineHeight: 18 },
-  card: { backgroundColor: theme.surface, borderRadius: 14, overflow: 'hidden', marginTop: 12 },
+  card: { backgroundColor: theme.surfaceAlt, borderRadius: 14, overflow: 'hidden', marginTop: 12 },
   cardNoGap: { marginTop: 0 },
   actionsCard: { marginTop: 22 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10, minHeight: 52 },
   rowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.separator },
   rowIcon: { width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   rowBody: { flex: 1 },
+  rowLabel: { fontSize: 12, color: theme.textMuted, marginBottom: 1 },
   rowTitle: { fontSize: 16, color: theme.text },
   rowSub: { fontSize: 13, color: theme.textSecondary, marginTop: 1 },
   flex: { flex: 1 },
   muted: { color: theme.textMuted },
   quantity: { fontSize: 15, fontWeight: '600', color: theme.text },
-  taskText: { fontSize: 16, lineHeight: 22, color: theme.text, padding: 14 },
+  assignment: { padding: 14, gap: 8, alignItems: 'flex-start' },
+  work: { maxWidth: '100%', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: theme.accentSoft },
+  workText: { fontSize: 14, color: theme.text },
+  taskText: { fontSize: 16, lineHeight: 22, color: theme.text },
   historyRow: { paddingHorizontal: 14, paddingVertical: 10, gap: 2 },
   historyDetail: { fontSize: 14, color: theme.text },
   actionIcon: { width: 30, textAlign: 'center' },

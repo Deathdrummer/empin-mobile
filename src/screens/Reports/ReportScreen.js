@@ -169,9 +169,10 @@ export default function ReportScreen({ navigation, route }) {
         emitTasksChanged([task?.date]);
         const notSent = (result.data.warnings || []).find((w) => w.code === 'not_submitted');
         if (notSent) Toast.show({ type: 'error', text1: 'Отчёт не отправлен', text2: notSent.message, position: 'top' });
-        else Toast.show({ type: 'success', text1: submit ? 'Отчёт отправлен' : 'Отчёт сохранён', position: 'top' });
-      } else {
-        Toast.show({ type: 'success', text1: submit ? 'Отчёт отправлен' : 'Отчёт сохранён', text2: 'Нет связи', position: 'top' });
+        // Отправка видна по статусу, а повторное сохранение черновика на экране ничего не меняет
+        else if (!submit) Toast.show({ type: 'success', text1: 'Отчёт сохранён', position: 'top' });
+      } else if (!submit) {
+        Toast.show({ type: 'success', text1: 'Отчёт сохранён', text2: 'Нет связи', position: 'top' });
       }
     } catch (error) {
       fail(submit ? 'Отчёт не отправлен' : 'Отчёт не сохранён', error);
@@ -203,7 +204,6 @@ export default function ReportScreen({ navigation, route }) {
       saveReportScreen(staffId, taskId, result, owner);
       emitTasksChanged([task?.date]);
       setRejecting(null);
-      Toast.show({ type: 'success', text1: { reject: 'Отчёт отклонён', correct: 'Отчёт изменён' }[kind] || 'Отчёт согласован', position: 'top' });
     } catch (error) {
       if (error?.response?.data?.reason === 'report_changed' || error?.response?.data?.reason === 'report_approved') load();
       fail({ reject: 'Отчёт не отклонён', correct: 'Отчёт не изменён' }[kind] || 'Отчёт не согласован', error);

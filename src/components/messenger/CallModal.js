@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Keyboard,
   Modal,
+  Platform,
   View,
   Text,
   TouchableOpacity,
@@ -11,6 +13,7 @@ import {
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { FullWindowOverlay } from 'react-native-screens';
 import { Avatar } from '../chat/Avatar';
 import { callScreenActions } from '../../utils/callScreen';
 import EmpinCallService from '../../../modules/empin-call-service';
@@ -55,6 +58,14 @@ const formatDuration = (seconds) => {
 };
 
 /**
+ * Окно звонка поверх всего. На iPhone Modal не появляется, пока открыта шторка (карточка задания) или другое окно,
+ * поэтому там — слой над всеми окнами
+ */
+const CallWindow = ({ children }) => (Platform.OS === 'ios'
+  ? <FullWindowOverlay>{children}</FullWindowOverlay>
+  : <Modal visible transparent animationType="none" statusBarTranslucent>{children}</Modal>);
+
+/**
  * Модальное окно звонка
  */
 export const CallModal = ({
@@ -84,6 +95,8 @@ export const CallModal = ({
 
   useEffect(() => {
     if (visible) {
+      // Слой на iPhone, в отличие от Modal, клавиатуру сам не убирает
+      if (Platform.OS === 'ios') Keyboard.dismiss();
       Animated.parallel([
         Animated.timing(fadeAnim, {
           toValue: 1,
@@ -187,13 +200,8 @@ export const CallModal = ({
   const person = { sname: nameParts[0], fname: nameParts[1] };
 
   return (
-    <Modal
-      visible={visible}
-      transparent={true}
-      animationType="none"
-      statusBarTranslucent={true}
-    >
-      {/* Своя «безопасная зона»: у содержимого Modal на iOS отдельная иерархия видов, и без провайдера внутри
+    <CallWindow>
+      {/* Своя «безопасная зона»: у содержимого окна на iOS отдельная иерархия видов, и без провайдера внутри
           SafeAreaView получал нулевые отступы — шапка уезжала под строку состояния (на значок батареи) */}
       <SafeAreaProvider>
         <Animated.View
@@ -275,7 +283,7 @@ export const CallModal = ({
           </SafeAreaView>
         </Animated.View>
       </SafeAreaProvider>
-    </Modal>
+    </CallWindow>
   );
 };
 

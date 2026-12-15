@@ -1,44 +1,33 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, Modal, Pressable, Dimensions } from 'react-native';
 import { Shadow } from 'react-native-shadow-2';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
-import { Ionicons } from '@expo/vector-icons';
-import { ChatSection } from './ChatSection';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { CommentsIcon } from './CommentsIcon';
 import { ContractContextMenu } from './ContractContextMenu';
 import { useTheme, useThemedStyles } from '../../../theme';
-import { messengerAPI } from '../../../services/api';
-import { setTotalUnread } from '../../../services/messengerStore';
-import { shortName, vehicleTitle } from '../../../utils/tasks';
+import { shortName, vehicleName, workTitle } from '../../../utils/tasks';
 import { reportMark } from '../../../utils/reports';
 
 const MENU_ITEM_HEIGHT = 50;
 
 /**
- * Карточка объекта в плане-графике — это задание (п. 6.4): номер, название, титул, как в прежнем «Табеле», плюс
- * кратко содержание, техника и водитель
+ * Карточка задания в плане-графике: объект (номер, название, титул), кто работает, техника, отчёт и что поставлено на
+ * день. Нажатие открывает задание, удержание — меню
  */
-export const ContractCard = ({ task, chat, onOpenTask, onEditTask, onCopyTask, onDeleteTask, deleting }) => {
+export const ContractCard = ({ task, onOpenTask, onOpenChat, onEditTask, onCopyTask, onDeleteTask, deleting }) => {
   const theme = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const isExpanded = chat.expandedTask === task.id;
-  const state = chat.chatState(task.id);
-  const items = isExpanded ? chat.itemsFor(task.id) : null;
-  const count = items ? items.length : task.comments_count || 0;
   const object = task.object || {};
   const abilities = task.abilities || {};
+  const executor = task.executor;
+  const isBrigade = executor?.type === 'brigade';
+  const works = task.works || [];
+  const hasAssignment = works.length > 0 || !!task.text;
   // Отметка отчёта (FR9-026) и «нет отчёта» у прошедшего задания (П-ЗД-37)
   const mark = reportMark(task.report);
   const markColor = mark ? { danger: theme.danger, accent: theme.accentText, success: theme.success, muted: theme.textSecondary }[mark.tone] : null;
-
-  // Переписку задания открыли в плане-графике — в «Чатах» объект больше не непрочитанный
-  useEffect(() => {
-    if (!isExpanded || !object.id) return;
-    messengerAPI.markObjectRead(object.id)
-      .then((data) => setTotalUnread(data.total_unread))
-      .catch(() => {});
-  }, [isExpanded, object.id, items?.length]);
 
   const [menuVisible, setMenuVisible] = useState(false);
   const [menuTop, setMenuTop] = useState(0);
@@ -49,19 +38,14 @@ export const ContractCard = ({ task, chat, onOpenTask, onEditTask, onCopyTask, o
     closeMenu();
     setTimeout(action, 100);
   };
-  const copy = (text) => run(() => Clipboard.setStringAsync(text || ''));
+  const copyObject = () => Clipboard.setStringAsync([object.number, object.title, object.titul || '[ПУСТО]'].join('\n'));
 
   const menuItems = [
     { key: 'open', label: 'Открыть задание', icon: 'clipboard-text-outline', onPress: run(() => onOpenTask(task)) },
+    { key: 'chat', label: 'Перейти в чат объекта', icon: 'message-text-outline', onPress: run(() => onOpenChat(task)) },
     ...(abilities.edit ? [{ key: 'edit', label: 'Изменить', icon: 'pencil-outline', onPress: run(() => onEditTask(task)) }] : []),
     ...(abilities.copy ? [{ key: 'copy-task', label: 'Копировать задание', icon: 'content-duplicate', onPress: run(() => onCopyTask(task)) }] : []),
-    ...(isExpanded
-      ? [
-        { key: 'number', label: 'Скопировать номер объекта', icon: 'content-copy', onPress: copy(object.number) },
-        { key: 'title', label: 'Скопировать название объекта', icon: 'content-copy', onPress: copy(object.title) },
-        { key: 'titul', label: 'Скопировать титул', icon: 'content-copy', onPress: copy(object.titul) },
-      ]
-      : [{ key: 'all', label: 'Скопировать данные договора', icon: 'content-copy', onPress: copy([object.number, object.title, object.titul || '[ПУСТО]'].join('\n')) }]),
+    { key: 'all', label: 'Скопировать данные договора', icon: 'content-copy', onPress: run(copyObject) },
     ...(abilities.delete ? [{ key: 'delete', label: 'Удалить', icon: 'delete-outline', danger: true, onPress: run(() => onDeleteTask(task)) }] : []),
   ];
 
@@ -87,29 +71,28 @@ export const ContractCard = ({ task, chat, onOpenTask, onEditTask, onCopyTask, o
         style={styles.shadowStyle}
       >
         <Pressable
-          onPress={() => chat.toggle(task.id)}
+          onPress={() => onOpenTask(task)}
           onLongPress={handleLongPress}
           ref={cardRef}
-          style={({ pressed }) => [
-            styles.contractWrapper,
-            isExpanded && styles.contractExpanded,
-            pressed && styles.contractPressed,
-          ]}
+          style={({ pressed }) => [styles.contractWrapper, pressed && styles.contractPressed]}
         >
-          {(chat.addingComment === task.id || deleting) && (
+          {deleting && (
             <View style={styles.loadingOverlay}>
               <ActivityIndicator size="large" color={theme.accent} />
             </View>
           )}
           <View style={styles.contractRow}>
             <View style={styles.col1}>
-              <Text style={styles.contractNumber}>{object.number || '—'}</Text>
-              {count > 0 && <CommentsIcon count={count} />}
-              {/* Нажатие на значок — сразу в задание, к блоку «Выход» (п. 7.4) */}
-              {task.attendance_unconfirmed ? (
-                <Pressable onPress={() => onOpenTask(task)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Выход не подтверждён">
-                  <Ionicons name="people-circle" size={20} color={theme.danger} />
+              {/* Номер — одной строкой: длинный уменьшается, а не переносится */}
+              <Text style={styles.contractNumber} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{object.number || '—'}</Text>
+              {task.comments_count > 0 ? (
+                <Pressable onPress={() => onOpenChat(task)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Чат объекта, сообщений: ${task.comments_count}`}>
+                  <CommentsIcon count={task.comments_count} />
                 </Pressable>
+              ) : null}
+              {/* Есть неподтверждённый выход (П-ЗД-44) */}
+              {task.attendance_unconfirmed ? (
+                <Ionicons name="people-circle" size={20} color={theme.danger} accessibilityLabel="Выход не подтверждён" />
               ) : null}
             </View>
             <View style={styles.col2}>
@@ -120,57 +103,44 @@ export const ContractCard = ({ task, chat, onOpenTask, onEditTask, onCopyTask, o
             </View>
           </View>
 
-          {task.text ? (
-            <Text style={styles.taskText} numberOfLines={isExpanded ? undefined : 2}>{task.text}</Text>
-          ) : null}
-          {task.vehicle ? (
-            <View style={styles.vehicleRow}>
-              <Ionicons name="car" size={14} color={theme.textSecondary} />
-              <Text style={styles.vehicleText} numberOfLines={1}>
-                {vehicleTitle(task.vehicle)}
-                {task.driver?.name ? `  ·  ${shortName(task.driver.name)}` : '  ·  без водителя'}
-              </Text>
-            </View>
-          ) : null}
-
-          {mark ? (
-            <View style={styles.vehicleRow}>
-              <Ionicons name={task.report?.missing ? 'alert-circle' : 'document-text-outline'} size={14} color={markColor} />
-              <Text style={[styles.vehicleText, { color: markColor }]} numberOfLines={1}>{mark.title}</Text>
-            </View>
-          ) : null}
-
-          {isExpanded ? (
-            <>
-              {state?.offline ? (
-                <Text style={styles.chatNotice}>Нет связи — показана сохранённая переписка</Text>
+          <View style={styles.detailsRow}>
+            <View style={[styles.details, !hasAssignment && styles.detailsWide]}>
+              <View style={styles.detail}>
+                <MaterialCommunityIcons name={isBrigade ? 'account-hard-hat' : 'account'} size={16} color={theme.textSecondary} />
+                {/* Названия из ERP — целиком, переносом строк */}
+                <Text style={styles.detailText}>
+                  {isBrigade ? executor.name || 'Бригада' : shortName(executor?.name) || 'Сотрудник'}
+                </Text>
+              </View>
+              {task.vehicle ? (
+                <View style={styles.detail}>
+                  <Ionicons name="car" size={16} color={theme.textSecondary} />
+                  <Text style={styles.detailText}>{vehicleName(task.vehicle)}</Text>
+                </View>
               ) : null}
-              {state?.gone ? (
-                <Text style={styles.chatNotice}>Доступа к заданию больше нет</Text>
-              ) : (
-                <ChatSection
-                  chat={items}
-                  canWrite={state ? state.canWrite !== false : true}
-                  commentText={chat.commentText}
-                  replyingToComment={chat.replyingToComment}
-                  deletingComment={chat.deletingComment}
-                  onCommentChange={chat.setCommentText}
-                  onAddComment={async (text, selectedMedia) => {
-                    // Голосовое приходит массивом первым аргументом — как в прежнем «Табеле»
-                    const mediaArray = selectedMedia !== undefined ? selectedMedia : (Array.isArray(text) ? text : []);
-                    await chat.handleAddComment(task.id, mediaArray);
-                  }}
-                  onDeleteComment={chat.handleDeleteComment}
-                  onEditComment={chat.handleEditComment}
-                  onReplyComment={chat.handleReplyComment}
-                  onToggleReaction={chat.handleToggleReaction}
-                  onCancelReply={chat.handleCancelReply}
-                  onRetryPending={chat.retryPending}
-                  onDiscardPending={chat.discardPending}
-                />
-              )}
-            </>
-          ) : null}
+              {mark ? (
+                <View style={styles.detail}>
+                  <Ionicons name={task.report?.missing ? 'alert-circle' : 'document-text-outline'} size={16} color={markColor} />
+                  <Text style={[styles.detailText, { color: markColor }]} numberOfLines={2}>{mark.title}</Text>
+                </View>
+              ) : null}
+            </View>
+
+            {hasAssignment ? (
+              <View style={styles.assignment}>
+                {works.length ? (
+                  <View style={styles.works}>
+                    {works.map((work) => (
+                      <View key={work.work_type_id} style={styles.work}>
+                        <Text style={styles.workText}>{workTitle(work)}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+                {task.text ? <Text style={styles.taskText} numberOfLines={10}>{task.text}</Text> : null}
+              </View>
+            ) : null}
+          </View>
         </Pressable>
       </Shadow>
 
@@ -184,6 +154,10 @@ export const ContractCard = ({ task, chat, onOpenTask, onEditTask, onCopyTask, o
     </>
   );
 };
+
+const NUMBER_WIDTH = 44;
+const TITLE_WIDTH = 84;
+const COLUMN_GAP = 8;
 
 const makeStyles = (theme) => StyleSheet.create({
   shadowContainer: {
@@ -201,69 +175,92 @@ const makeStyles = (theme) => StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.dark ? theme.separator : theme.surface,
   },
-  contractExpanded: {
-    borderColor: theme.accentSoft,
-  },
   contractPressed: {
     backgroundColor: theme.surfacePressed,
   },
   contractRow: {
     flexDirection: 'row',
-    gap: 8,
-    alignItems: 'stretch',
-    flexWrap: 'nowrap',
+    gap: COLUMN_GAP,
   },
   col1: {
-    width: 44,
-    flexShrink: 0,
-    position: 'relative',
+    width: NUMBER_WIDTH,
+    alignItems: 'flex-start',
+    gap: 4,
   },
   col2: {
-    width: 84,
-    flexShrink: 0,
+    width: TITLE_WIDTH,
   },
   col3: {
     flex: 1,
-    flexShrink: 1,
     minWidth: 0,
   },
   contractNumber: {
+    alignSelf: 'stretch',
     fontSize: 13,
     fontWeight: '700',
     color: theme.text,
-    flexShrink: 1,
   },
   contractTitle: {
     fontSize: 12,
     color: theme.text,
-    flexShrink: 1,
   },
   contractTitul: {
     fontSize: 12,
     color: theme.textSecondary,
-    flexShrink: 1,
   },
-  taskText: {
-    fontSize: 14,
-    lineHeight: 19,
-    color: theme.text,
+  // Под номером и названием — кто и на чём, под титулом — что поставлено на день
+  detailsRow: {
+    flexDirection: 'row',
+    gap: COLUMN_GAP,
     marginTop: 10,
   },
-  vehicleRow: {
+  details: {
+    width: NUMBER_WIDTH + COLUMN_GAP + TITLE_WIDTH,
+    gap: 6,
+  },
+  detailsWide: {
+    width: '100%',
+  },
+  detail: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 6,
   },
-  vehicleText: {
+  detailText: {
     flex: 1,
     fontSize: 13,
     color: theme.textSecondary,
   },
-  chatNotice: {
+  assignment: {
+    flex: 1,
+    minWidth: 0,
+    alignSelf: 'flex-start',
+    gap: 6,
+    padding: 8,
+    borderRadius: 14,
+    backgroundColor: theme.surfaceAlt,
+  },
+  works: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 4,
+  },
+  work: {
+    maxWidth: '100%',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: theme.accentSoft,
+  },
+  workText: {
+    fontSize: 12,
+    color: theme.text,
+  },
+  taskText: {
     fontSize: 13,
-    color: theme.textSecondary,
-    marginTop: 10,
+    lineHeight: 18,
+    color: theme.text,
+    paddingHorizontal: 4,
   },
   loadingOverlay: {
     position: 'absolute',

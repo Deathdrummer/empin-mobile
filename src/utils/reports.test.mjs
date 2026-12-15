@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   checkPercent, checkRow, decisionButtons, rowPlanText, describeObjectEntry, describeReportEntry, parseNumber, reportBody, reportMark, reportMode,
-  reportPeople, rowsFrom, validateReport, workSections, markRefused, settleRefusedQueue, outboxFailure, retryDelay,
+  reportDecision, reportPeople, rowsFrom, validateReport, workSections, markRefused, settleRefusedQueue, outboxFailure, retryDelay,
   keepRowsInput, keepsInputOnReply, photoRemovable, queuedAfterReply, reportFields, reportPrefetchIds,
 } from './reports.js';
 
@@ -99,6 +99,16 @@ test('шапка: кто создал, заявил, согласовал, из�
     edited_by: null,
   });
   assert.deepEqual(lines, ['Создал: Петров П.', 'Заявил: Петров П.', 'Согласовал: Сидоров С. С.']);
+  assert.deepEqual(reportPeople(null), []);
+});
+
+test('под шкалой задания: кто согласовал и кто изменил; без решения и при отклонении — пусто', () => {
+  const decided = { decided_by: { name: 'Сидоров Сидор' }, decided_at: '2026-11-18T10:05:00' };
+  assert.deepEqual(reportDecision({ status: 'approved', ...decided }), ['Согласовал: Сидоров С., 18.11 10:05']);
+  assert.deepEqual(reportDecision({ status: 'approved', ...decided, edited_by: { name: 'Петров Пётр' }, edited_at: null }),
+    ['Согласовал: Сидоров С., 18.11 10:05', 'Изменено: Петров П.']);
+  assert.deepEqual(reportDecision({ status: 'rejected', ...decided }), []);
+  assert.deepEqual(reportDecision(null), []);
 });
 
 test('история: согласование с изменённым количеством, отклонение с причиной', () => {

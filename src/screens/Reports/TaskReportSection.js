@@ -4,7 +4,7 @@ import Toast from 'react-native-toast-message';
 import { Ionicons } from '@expo/vector-icons';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import { reportsAPI } from '../../services/reports';
-import { checkPercent, percentText, readinessChanged, reportPeople, reportStatusTitle, scaleText } from '../../utils/reports';
+import { checkPercent, percentText, readinessChanged, reportDecision, reportPeople, reportStatusTitle, scaleText } from '../../utils/reports';
 import { formatQuantity, formatReadiness, isOfflineError } from '../../utils/tasks';
 import { getUserFacingError } from '../../utils/userFacingError';
 
@@ -36,7 +36,6 @@ export const TaskReportSection = ({
       const data = await reportsAPI.readiness(task.id, { percent: percent.value, shown: progress?.readiness ?? null, reason: editing.reason });
       setEditing(null);
       onReadinessChanged(data.readiness);
-      Toast.show({ type: 'success', text1: 'Готовность изменена', position: 'top' });
     } catch (error) {
       Toast.show({ type: 'error', text1: 'Готовность не изменена', text2: isOfflineError(error) ? 'Нет связи' : getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
       // Готовность успели изменить: карточка перечитывается, окно остаётся — с текущей готовностью и введённой причиной
@@ -80,6 +79,7 @@ export const TaskReportSection = ({
               title="Задание"
               value={progress.task_percent}
               text={scaleText(progress.task_percent, progress.task_percent_approved || !report)}
+              lines={reportDecision(report)}
             />
             {(progress.works || []).map((work) => {
               const name = (task.works || []).find((w) => Number(w.work_type_id) === Number(work.work_type_id));
@@ -98,7 +98,7 @@ export const TaskReportSection = ({
                 title="Объект"
                 value={progress.readiness ?? 0}
                 text={progress.readiness === null || progress.readiness === undefined ? 'Не задана' : formatReadiness(progress.readiness)}
-                sub={progress.readiness_declared !== null && progress.readiness_declared !== undefined ? `${formatReadiness(progress.readiness_declared)} · предварительно` : null}
+                lines={progress.readiness_declared !== null && progress.readiness_declared !== undefined ? [`${formatReadiness(progress.readiness_declared)} · предварительно`] : []}
                 chevron
               />
             </Pressable>
@@ -150,8 +150,8 @@ export const TaskReportSection = ({
   );
 };
 
-/** Шкала: подпись, процент и полоса (как полоса в опросе переписки) */
-const Scale = ({ s, theme, title, value, text, sub, border, chevron }) => (
+/** Шкала: подпись, процент и полоса — зелёная на 100 %, иначе голубая */
+const Scale = ({ s, theme, title, value, text, lines, border, chevron }) => (
   <View style={[local.scale, border && s.rowBorder]}>
     <View style={local.scaleHead}>
       <Text style={[s.rowTitle, local.flex]}>{title}</Text>
@@ -159,9 +159,9 @@ const Scale = ({ s, theme, title, value, text, sub, border, chevron }) => (
       {chevron ? <Ionicons name="chevron-forward" size={18} color={theme.textMuted} /> : null}
     </View>
     <View style={[local.track, { backgroundColor: theme.fill }]}>
-      <View style={[local.bar, { width: `${Math.max(0, Math.min(100, Number(value) || 0))}%`, backgroundColor: theme.accent }]} />
+      <View style={[local.bar, { width: `${Math.max(0, Math.min(100, Number(value) || 0))}%`, backgroundColor: Number(value) >= 100 ? theme.success : '#1F7FA8' }]} />
     </View>
-    {sub ? <Text style={s.rowSub}>{sub}</Text> : null}
+    {lines.map((line) => <Text key={line} style={s.rowSub}>{line}</Text>)}
   </View>
 );
 

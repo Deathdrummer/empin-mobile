@@ -257,23 +257,26 @@ export const workSections = (context, catalog, rows, canOffPlan) => {
   return sections.filter((section) => section.data.length);
 };
 
-/** «Кто что сделал» в шапке отчёта (П-ФК-19) */
-export const reportPeople = (report) => {
-  if (!report) return [];
-  const lines = [];
-  const at = (iso) => {
-    const date = iso ? new Date(iso) : null;
-    if (!date || Number.isNaN(date.getTime())) return '';
-    const pad = (n) => String(n).padStart(2, '0');
-    return `, ${pad(date.getDate())}.${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  };
-  if (report.author) lines.push(`Создал: ${shortName(report.author.name)}`);
-  if (report.submitted_by) lines.push(`Заявил: ${shortName(report.submitted_by.name)}${at(report.submitted_at)}`);
-  if (report.decided_by && report.status === 'approved') lines.push(`Согласовал: ${shortName(report.decided_by.name)}${at(report.decided_at)}`);
-  if (report.decided_by && report.status === 'rejected') lines.push(`Отклонил: ${shortName(report.decided_by.name)}${at(report.decided_at)}`);
-  if (report.edited_by) lines.push(`Изменено: ${shortName(report.edited_by.name)}${at(report.edited_at)}`);
-  return lines;
+const signed = (title, person, iso) => {
+  const date = iso ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return `${title}: ${shortName(person.name)}`;
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${title}: ${shortName(person.name)}, ${pad(date.getDate())}.${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
+
+/** Кто согласовал отчёт и кто потом изменил — под шкалой задания */
+export const reportDecision = (report) => [
+  report?.status === 'approved' && report.decided_by && signed('Согласовал', report.decided_by, report.decided_at),
+  report?.edited_by && signed('Изменено', report.edited_by, report.edited_at),
+].filter(Boolean);
+
+/** «Кто что сделал» в шапке отчёта (П-ФК-19) */
+export const reportPeople = (report) => [
+  report?.author && signed('Создал', report.author),
+  report?.submitted_by && signed('Заявил', report.submitted_by, report.submitted_at),
+  report?.status === 'rejected' && report.decided_by && signed('Отклонил', report.decided_by, report.decided_at),
+  ...reportDecision(report),
+].filter(Boolean);
 
 /** Фото в отчёте — не больше 30, как на сервере (report-rules.ts, MAX_REPORT_PHOTOS) */
 export const MAX_REPORT_PHOTOS = 30;

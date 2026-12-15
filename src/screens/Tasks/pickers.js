@@ -21,7 +21,7 @@ const loadError = (error) => (isOfflineError(error)
 
 /**
  * Выбор объекта (п. 5.4): без поиска — подсказки «Недавние» и «Мои объекты»; поиск по активным объектам;
- * фильтр по бригаде — объекты, за которыми она закреплена. initialBrigade — фильтр сразу (добавление объекта бригаде).
+ * фильтр по бригаде — объекты, за которыми она закреплена. initialBrigade — фильтр сразу (бригада в форме уже выбрана).
  */
 export const ObjectPickerSheet = ({ visible, selectedId, initialBrigade = null, onPick, onClose, onDismiss }) => {
   const theme = useTheme();

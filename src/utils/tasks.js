@@ -63,14 +63,13 @@ export const formatDayShort = (key, todayKey) => {
   return year ? `${dateText} ${year}` : dateText;
 };
 
-/** «Сегодня», «Завтра», «Вчера» или дата */
-export const relativeDayLabel = (key, todayKey) => {
-  const diff = daysBetween(todayKey, key);
-  if (diff === 0) return 'Сегодня';
-  if (diff === 1) return 'Завтра';
-  if (diff === -1) return 'Вчера';
-  return formatDayShort(key, todayKey);
-};
+const NEAR_DAYS = { '-2': 'Позавчера', '-1': 'Вчера', 0: 'Сегодня', 1: 'Завтра', 2: 'Послезавтра' };
+
+/** Шильдик дня: «Позавчера» … «Послезавтра»; у остальных дней — пусто */
+export const nearDayLabel = (key, todayKey) => NEAR_DAYS[daysBetween(todayKey, key)] || '';
+
+/** «Сегодня», «Послезавтра» или дата */
+export const relativeDayLabel = (key, todayKey) => nearDayLabel(key, todayKey) || formatDayShort(key, todayKey);
 
 /** «Вчера, 18 ноября» для ближних дней, «16 ноября» — для остальных (без повтора даты) */
 export const dayLabelWithDate = (key, todayKey) => {
@@ -157,6 +156,9 @@ export const vehicleTitle = (vehicle) => {
   return [vehicle.name, vehicle.plate].filter(Boolean).join(' · ') || 'Техника';
 };
 
+/** Название машины как в ERP, без госномера: карточка на плане и карточка задания */
+export const vehicleName = (vehicle) => vehicle?.name || 'Техника';
+
 export const plural = (count, one, few, many) => {
   const n = Math.abs(Number(count) || 0) % 100;
   const n1 = n % 10;
@@ -173,33 +175,17 @@ export const formatQuantity = (quantity, unit) => {
   return unit ? `${text} ${unit}` : text;
 };
 
+/** «Монтаж СИП 255 м»; количество не задано — только название */
+export const workTitle = (work) => {
+  const quantity = work.quantity === null || work.quantity === undefined ? '' : formatQuantity(work.quantity, work.unit);
+  return [work.name || 'Вид работ', quantity].filter(Boolean).join(' ');
+};
+
 /** «85 %» — утверждённая готовность объекта; нет значения — пусто */
 export const formatReadiness = (readiness) => {
   if (readiness === null || readiness === undefined) return '';
   const value = Math.round(Number(readiness) * 10) / 10;
   return `${String(value).replace('.', ',')} %`;
-};
-
-/** Ключ исполнителя: бригада или сотрудник */
-export const executorKey = (executor) => (executor?.type === 'brigade' ? `b${executor.brigade_id}` : `s${executor?.staff_id}`);
-
-/**
- * Задания дня по исполнителям — «карточки объектов для бригад», как в прежнем «Табеле»: порядок исполнителей —
- * по первому заданию, задания внутри — в порядке сервера.
- */
-export const groupByExecutor = (tasks) => {
-  const groups = [];
-  const byKey = new Map();
-  (tasks || []).forEach((task) => {
-    const key = executorKey(task.executor);
-    if (!byKey.has(key)) {
-      const group = { key, executor: task.executor, tasks: [] };
-      byKey.set(key, group);
-      groups.push(group);
-    }
-    byKey.get(key).tasks.push(task);
-  });
-  return groups;
 };
 
 // ---- История задания (журнал изменений, п. 6.6) ----
@@ -300,14 +286,9 @@ export const filtersKey = (filters) => {
 
 // ---- Форма задания ----
 
-/**
- * Начальное состояние формы: новое задание на дату или правка существующего. picked — исполнитель и объект нового
- * задания, уже выбранные в шторках плана-графика (ИС-ЗД-01)
- */
-export const formFromTask = (task, dateKey, picked = {}) => {
-  if (!task) {
-    return { date: dateKey, object: picked.object || null, executor: picked.executor || null, text: '', works: [], vehicle: null, driver: null };
-  }
+/** Начальное состояние формы: новое задание на дату или правка существующего */
+export const formFromTask = (task, dateKey) => {
+  if (!task) return { date: dateKey, object: null, executor: null, text: '', works: [], vehicle: null, driver: null };
   return {
     date: task.date,
     object: task.object || null,

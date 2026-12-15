@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addDays, buildTaskPayload, canCreateOn, currentToday, dayRange, daysBetween, describeHistoryEntry, driverForVehicle, filtersKey,
-  filtersToParams, filterTags, formatDay, formatQuantity, formFromTask, groupByExecutor, isDriverAssigned, isOfflineError, relativeDayLabel,
-  shortName, taskOfChatEvent, unseenWarnings, validateForm,
+  filtersToParams, filterTags, formatDay, formatQuantity, formFromTask, isDriverAssigned, isOfflineError, nearDayLabel,
+  relativeDayLabel, shortName, taskOfChatEvent, unseenWarnings, validateForm, vehicleName, workTitle,
 } from './tasks.js';
 
 const me = (...rights) => ({ rights: rights.map((right) => ({ right })) });
@@ -28,12 +28,14 @@ test('сегодня по серверу: дата сервера, после п
   assert.equal(currentToday({ today: '2026-11-18', phoneDay: '2026-11-18' }, '2026-11-10'), '2026-11-18');
 });
 
-test('подписи дня: год только у не текущего, «Сегодня/Завтра/Вчера»', () => {
+test('подписи дня: год только у не текущего, шильдики от «Позавчера» до «Послезавтра»', () => {
   assert.deepEqual(formatDay('2026-11-17', '2026-11-17'), { dateText: '17 ноября', weekDay: 'вторник', year: '' });
   assert.equal(formatDay('2027-01-02', '2026-11-17').year, '2027');
   assert.equal(relativeDayLabel('2026-11-18', '2026-11-17'), 'Завтра');
   assert.equal(relativeDayLabel('2026-11-16', '2026-11-17'), 'Вчера');
   assert.equal(relativeDayLabel('2026-11-20', '2026-11-17'), '20 ноября');
+  const pills = dayRange('2026-12-29', '2027-01-04').map((day) => nearDayLabel(day, '2027-01-01'));
+  assert.deepEqual(pills, ['', 'Позавчера', 'Вчера', 'Сегодня', 'Завтра', 'Послезавтра', '']);
 });
 
 test('кнопка «Добавить задание»: право 1 и не прошедшая дата (П-ЗД-05)', () => {
@@ -53,6 +55,14 @@ test('количество: запятая, единица, пусто', () => {
   assert.equal(formatQuantity(12.5, 'м'), '12,5 м');
   assert.equal(formatQuantity(null, 'шт'), '— шт');
   assert.equal(formatQuantity(3, null), '3');
+});
+
+test('карточка задания: вид работ с количеством и без, машина без госномера', () => {
+  assert.equal(workTitle({ name: 'Монтаж СИП', unit: 'м', quantity: 255 }), 'Монтаж СИП 255 м');
+  assert.equal(workTitle({ name: 'Врезка', unit: 'шт', quantity: null }), 'Врезка');
+  assert.equal(workTitle({ name: null, unit: 'шт', quantity: 0 }), 'Вид работ 0 шт');
+  assert.equal(vehicleName({ name: 'Камаз', plate: 'М819ТЕ797' }), 'Камаз');
+  assert.equal(vehicleName({ name: null, plate: 'М819ТЕ797' }), 'Техника');
 });
 
 test('история: изменения с «было → стало», приглашения, копирование', () => {
@@ -101,17 +111,6 @@ test('форма: обязательные объект, дата и испол�
   assert.equal(validateForm(formFromTask(task)), null);
 });
 
-test('новое задание из плана-графика: выбранные в шторках исполнитель и объект — в начальной форме (выход без правок — без вопроса)', () => {
-  const executor = { type: 'brigade', brigade_id: 3, name: 'Альфа' };
-  const picked = formFromTask(null, '2026-11-18', { executor, object: task.object });
-  assert.deepEqual(picked, { date: '2026-11-18', object: task.object, executor, text: '', works: [], vehicle: null, driver: null });
-  // Пока в форме ничего не меняли, она совпадает с начальной
-  assert.equal(JSON.stringify({ ...picked }), JSON.stringify(formFromTask(null, '2026-11-18', { executor, object: task.object })));
-  assert.deepEqual(formFromTask(null, '2026-11-18', {}), formFromTask(null, '2026-11-18'));
-  // Правка задания — выбранное в шторках не подмешивается
-  assert.deepEqual(formFromTask(task, '2026-11-18', { executor, object: { id: 99 } }), formFromTask(task));
-});
-
 test('новое задание: только заполненное; личный исполнитель — executor_staff_id', () => {
   const form = { ...formFromTask(null, '2026-11-18'), object: task.object, executor: { type: 'staff', staff_id: 9 }, text: '  ' };
   assert.deepEqual(buildTaskPayload(form), { object_id: 10, date: '2026-11-18', executor_staff_id: 9 });
@@ -149,18 +148,6 @@ test('предупреждения сервера: уже подтверждён
   const warnings = [{ code: 'foreign_object', message: 'Чужой' }, { code: 'driver_not_assigned', message: 'Не закреплён' }];
   assert.deepEqual(unseenWarnings(warnings, ['foreign_object']), ['Не закреплён']);
   assert.deepEqual(unseenWarnings(undefined, []), []);
-});
-
-test('задания дня по исполнителям: бригада и сотрудник отдельно, порядок по первому заданию', () => {
-  const tasks = [
-    { id: 1, executor: { type: 'brigade', brigade_id: 3, name: 'Б3' } },
-    { id: 2, executor: { type: 'staff', staff_id: 3, name: 'Сотрудник 3' } },
-    { id: 3, executor: { type: 'brigade', brigade_id: 3, name: 'Б3' } },
-  ];
-  const groups = groupByExecutor(tasks);
-  assert.deepEqual(groups.map((group) => group.key), ['b3', 's3']);
-  assert.deepEqual(groups[0].tasks.map((task) => task.id), [1, 3]);
-  assert.deepEqual(groupByExecutor(undefined), []);
 });
 
 test('нет связи — ошибка без ответа сервера', () => {

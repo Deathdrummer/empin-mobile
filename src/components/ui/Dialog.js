@@ -19,9 +19,10 @@ const VerticalButtons = createContext(false);
 /**
  * Диалог по центру экрана в стиле приложения: заголовок, текст, содержимое и кнопки.
  * keyboard — окно с полем ввода: поднимается над клавиатурой (и не перекрывает строку состояния на Android).
+ * onDismiss — окно закрылось (iOS): следующее действие с экраном — после него (см. useAfterModalClose).
  * vertical — кнопки столбиком: для трёх вариантов и длинных подписей.
  */
-export const Dialog = ({ visible, onClose, icon, title, message, children, buttons, keyboard = false, wide = false, vertical = false }) => {
+export const Dialog = ({ visible, onClose, onDismiss, icon, title, message, children, buttons, keyboard = false, wide = false, vertical = false }) => {
   const s = useThemedStyles(makeStyles);
 
   return (
@@ -30,6 +31,7 @@ export const Dialog = ({ visible, onClose, icon, title, message, children, butto
       transparent
       animationType="fade"
       onRequestClose={onClose}
+      onDismiss={onDismiss}
       statusBarTranslucent={!keyboard}
     >
       <StatusBar hidden={STATUS_BAR_HIDDEN} />

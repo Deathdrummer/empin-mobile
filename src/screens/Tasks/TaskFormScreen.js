@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { usePreventRemove } from '@react-navigation/native';
@@ -22,13 +22,11 @@ import { checkPercent, percentText, readinessChanged, withFreshReadiness } from 
 
 /** Создание и изменение задания (п. 6.4) */
 export default function TaskFormScreen({ navigation, route }) {
-  // Из календаря: исполнитель и объект уже выбраны в шторках, о чужом объекте предупредили (ИС-ЗД-01)
-  const { task: original = null, date: initialDate, executor = null, object = null, acknowledged: seen = [] } = route.params || {};
+  const { task: original = null, date: initialDate } = route.params || {};
   const theme = useTheme();
   const s = styles(theme);
   const today = useToday();
-  // Исполнитель и объект, выбранные в шторках, — часть начальной формы: без правок в самой форме выход без вопроса
-  const [initialForm] = useState(() => formFromTask(original, initialDate || today, { executor, object }));
+  const [initialForm] = useState(() => formFromTask(original, initialDate || today));
   const [form, setForm] = useState(initialForm);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -36,7 +34,7 @@ export default function TaskFormScreen({ navigation, route }) {
   const [picker, setPicker] = useState(null);
   const [calendarVisible, setCalendarVisible] = useState(false);
   const [foreignObject, setForeignObject] = useState(null);
-  const [acknowledged, setAcknowledged] = useState(seen);
+  const [acknowledged, setAcknowledged] = useState([]);
   const [error, setError] = useState(null);
   // Подтверждение изменения задания с отчётом и готовность объектов при смене объекта (П-ЗД-27, П-ЗД-29, П-ФК-42)
   const [confirm, setConfirm] = useState(null);
@@ -56,6 +54,11 @@ export default function TaskFormScreen({ navigation, route }) {
   useEffect(() => {
     if (saved) navigation.goBack();
   }, [saved, navigation]);
+  // Предупреждение сервера — после закрытия формы, на экране под ней
+  const warningRef = useRef(null);
+  useEffect(() => () => {
+    if (warningRef.current) Toast.show({ type: 'info', text1: warningRef.current, position: 'top' });
+  }, []);
   const failLoad = (e) => setError(isOfflineError(e) ? 'Нет связи' : getUserFacingError(e, 'Не удалось загрузить данные'));
 
   // ---- Справочники ERP: объекты, исполнители, техника, план объекта ----
@@ -196,12 +199,7 @@ export default function TaskFormScreen({ navigation, route }) {
       const data = original ? await productionAPI.updateTask(original.id, body) : await productionAPI.createTask(body);
       emitTasksChanged([data.task?.date, original?.date, form.date]);
       const warnings = unseenWarnings(data.warnings, acknowledged);
-      Toast.show({
-        type: 'success',
-        text1: original ? 'Задание изменено' : `Задание создано: ${relativeDayLabel(data.task?.date || form.date, today).toLowerCase()}`,
-        text2: warnings.join('. ') || undefined,
-        position: 'top',
-      });
+      if (warnings.length) warningRef.current = warnings.join('. ');
       // Закрываем форму после того, как снят запрет выхода с несохранёнными изменениями
       setSaved(true);
     } catch (e) {
@@ -238,7 +236,7 @@ export default function TaskFormScreen({ navigation, route }) {
           key: vehicle.id,
           vehicle,
           title: vehicle.name,
-          subtitle: [vehicle.plate, assigned.length ? `водители: ${assigned.map((d) => shortName(d.name)).join(', ')}` : 'нет закреплённых водителей'].filter(Boolean).join(' · '),
+          subtitle: [vehicle.plate, assigned.length ? `водитель: ${assigned.map((d) => shortName(d.name)).join(', ')}` : 'водитель не закреплён'].filter(Boolean).join(' · '),
           search: `${vehicle.name} ${vehicle.plate || ''}`,
           selected: Number(form.vehicle?.id) === Number(vehicle.id),
         };
@@ -442,6 +440,7 @@ export default function TaskFormScreen({ navigation, route }) {
       <ObjectPickerSheet
         visible={picker === 'object'}
         selectedId={form.object?.id}
+        initialBrigade={!form.object && form.executor?.type === 'brigade' ? { id: form.executor.brigade_id, name: form.executor.name } : null}
         onPick={pickObject}
         onClose={() => setPicker(null)}
         onDismiss={onDismiss}

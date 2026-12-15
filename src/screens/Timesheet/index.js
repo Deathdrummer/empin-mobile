@@ -12,14 +12,14 @@ import {
   productionAPI, refreshMe, saveDays, setCopiedTask, subscribeAccessChanged, subscribeTasksChanged, useCopiedTask, useNotifications,
   useProductionMe, useToday,
 } from '../../services/production';
+import { messengerAPI } from '../../services/api';
 import { flushTaskChat } from '../../services/taskChat';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
-  addDays, canCreateOn, dayRange, daysBetween, filtersKey, formatDayShort, filtersToParams, filterTags, hasFilters, isOfflineError,
+  addDays, canCreateOn, dayRange, daysBetween, filtersKey, formatDay, formatDayShort, filtersToParams, filterTags, hasFilters, isOfflineError,
   hasRight, objectTitle, parseDateKey, RIGHT, showsApprovals, showsTurv, toDateKey,
 } from '../../utils/tasks';
 import { daysAround, failedDays, reloadAfterChange, savedOnFailure } from '../../utils/planCalendar';
-import { useAfterModalClose } from '../../hooks/useAfterModalClose';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import { DayCard } from './components/DayCard';
 import { ShiftCard } from '../Tasks/ShiftCard';
@@ -30,12 +30,8 @@ import { reportPrefetchIds } from '../../utils/reports';
 import { NoticeCard } from '../Tasks/NoticeCard';
 import { ActiveFilterTags } from './components/ActiveFilterTags';
 import { CalendarModal } from './components/modals/CalendarModal';
-import { EditCommentModal } from './components/modals/EditCommentModal';
-import { DeleteConfirmModal } from './components/modals/DeleteConfirmModal';
-import { useTaskChat } from './hooks/useTaskChat';
 import { FilterSheet } from '../Tasks/FilterSheet';
 import { NotificationsSheet } from '../Tasks/NotificationsSheet';
-import { ExecutorPickerSheet, ForeignObjectDialog, ObjectPickerSheet } from '../Tasks/pickers';
 import { SwipeControlProvider, useSwipeControl } from '../../contexts/SwipeControlContext';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -47,8 +43,7 @@ const PRELOAD_DAYS = 3;
 const BADGE_RECHECK_MS = 5000;
 
 /**
- * План-график (ТЗ п. 3.2, 6.4; инт., блок 7) — прежний «Табель», доведённый до правил ТЗ: один день — один экран, под
- * исполнителем (бригада или сотрудник) — карточки объектов-заданий с мини-чатом
+ * План-график (ТЗ п. 3.2, 6.4; правки заказчика 14.12.2026): один день — один экран, вверху дата, ниже карточки заданий
  */
 function PlanScreenContent() {
   const theme = useTheme();
@@ -58,9 +53,7 @@ function PlanScreenContent() {
   const tabBarHeight = useTabBarHeight();
   const me = useProductionMe();
   const copied = useCopiedTask();
-  const chat = useTaskChat(me?.staff?.id);
   const { flatListRef, scrollEnabled } = useSwipeControl();
-  const { closeThen, onDismiss } = useAfterModalClose();
 
   // «Сегодня» — по серверу в часовом поясе организации (п. 9.2), до первого ответа — по телефону
   const today = useToday();
@@ -85,10 +78,6 @@ function PlanScreenContent() {
   const [pasting, setPasting] = useState(false);
   const [deleting, setDeleting] = useState(null);
   const [deletingTask, setDeletingTask] = useState(null);
-  // Новое задание из плана-графика: исполнитель → объект → (чужой объект — предупреждение) → создание
-  const [adding, setAdding] = useState(null);
-  const [picker, setPicker] = useState(null);
-  const [foreignObject, setForeignObject] = useState(null);
 
   const filtersRef = useRef(filters);
   const loadingRef = useRef(new Set());
@@ -144,10 +133,6 @@ function PlanScreenContent() {
     load(around(current));
   }, [current, filters, load, around]);
 
-  // Хук переписки — новый объект на каждый рендер; обновлению и встряхиванию нужна последняя версия, а не подписка заново
-  const chatRef = useRef(chat);
-  chatRef.current = chat;
-
   const reloadUnconfirmed = useCallback(async () => {
     try {
       const data = await productionAPI.unconfirmedAttendance();
@@ -163,12 +148,10 @@ function PlanScreenContent() {
     flushTaskChat();
     flushAttendance();
     setShiftRefresh((value) => value + 1);
-    const { expandedTask, reload } = chatRef.current;
     await Promise.all([
       load(around(current), { force: true }),
       refreshMe(),
       reloadUnconfirmed(),
-      expandedTask ? reload(expandedTask) : null,
     ]);
     setRefreshing(false);
   }, [current, load, around, reloadUnconfirmed]);
@@ -208,7 +191,7 @@ function PlanScreenContent() {
   }, [today]);
 
   // Вкладку открыли снова, вернулись из карточки или из фона (утром — уже новый день): тихо обновляем открытые дни,
-  // права, уведомления, плашку «Выход на смену», переписку
+  // права, уведомления, плашку «Выход на смену»
   const quietRefresh = useRef(null);
   quietRefresh.current = () => {
     load(around(current), { force: true });
@@ -217,7 +200,6 @@ function PlanScreenContent() {
     reloadUnconfirmed();
     flushTaskChat();
     setShiftRefresh((value) => value + 1);
-    if (chatRef.current.expandedTask) chatRef.current.reload(chatRef.current.expandedTask);
   };
   const wasFocused = useRef(isFocused);
   useEffect(() => {
@@ -327,50 +309,24 @@ function PlanScreenContent() {
 
   const removeFilter = (type) => applyFilters(Object.fromEntries(Object.entries(filters).filter(([key]) => key !== type)));
 
-  // ---- Новое задание: «Добавить бригаду» (исполнитель, затем объект) и «+ Объект» у исполнителя ----
-
-  const startAddTeam = (date) => {
-    setAdding({ date, executor: null });
-    setPicker('executor');
-  };
-
-  const startAddObject = (executor, date) => {
-    setAdding({ date, executor });
-    setPicker('object');
-  };
-
-  const pickExecutor = (executor) => {
-    setAdding((current) => ({ ...current, executor }));
-    closeThen(() => setPicker(null), () => setPicker('object'));
-  };
-
-  // Исполнитель и объект выбраны — форма «Новое задание»: текст, виды работ, техника (п. 6.4, ИС-ЗД-01)
-  const createTask = (object) => {
-    const { date, executor } = adding || {};
-    setForeignObject(null);
-    setAdding(null);
-    if (!date || !executor || !object) return;
-    // О чужом объекте уже предупредили при выборе
-    navigation.navigate('TaskForm', { date, executor, object, acknowledged: object.own ? [] : ['foreign_object'] });
-  };
-
-  // Чужой объект или без ответственного — предупреждение с возможностью продолжить (П-ЗД-08, ИС-ЗД-03)
-  const pickObject = (object) => {
-    closeThen(() => setPicker(null), () => (object.own ? createTask(object) : setForeignObject(object)));
-  };
-
   // ---- Действия с заданием ----
 
   const openTask = useCallback((task) => navigation.navigate('Task', { taskId: task.id, task }), [navigation]);
+  const addTask = useCallback((date) => navigation.navigate('TaskForm', { date }), [navigation]);
   const editTask = useCallback((task) => navigation.navigate('TaskForm', { task }), [navigation]);
 
-  const copy = (task) => {
-    setCopiedTask(task);
-    Toast.show({
-      type: 'success',
-      text1: 'Задание скопировано',
-      position: 'top',
-    });
+  const openObjectChat = async (task) => {
+    try {
+      const data = await messengerAPI.openObjectChat(task.object.id);
+      navigation.navigate('Chat', { chatType: 'object', chatId: data.chat_id, title: objectTitle(task.object) });
+    } catch (error) {
+      Toast.show({
+        type: 'error',
+        text1: 'Не удалось открыть чат',
+        text2: isOfflineError(error) ? 'Нет связи' : getUserFacingError(error, 'Попробуйте ещё раз.'),
+        position: 'top',
+      });
+    }
   };
 
   // Вставка переносит только объект и исполнителя (П-ЗД-04) — сразу открываем новое задание, чтобы дописать остальное
@@ -380,7 +336,6 @@ function PlanScreenContent() {
     try {
       const data = await productionAPI.copyTask(copied.id, date);
       emitTasksChanged([date]);
-      Toast.show({ type: 'success', text1: 'Задание вставлено', position: 'top' });
       if (data?.task?.abilities?.edit) navigation.navigate('TaskForm', { task: data.task });
     } catch (error) {
       Toast.show({
@@ -456,7 +411,6 @@ function PlanScreenContent() {
       refreshing={refreshing && date === current}
       pasting={pasting}
       deletingTask={deletingTask}
-      chat={chat}
       notices={date === today ? notices : null}
       shiftCard={date === today && me?.staff?.id ? (
         <>
@@ -472,12 +426,12 @@ function PlanScreenContent() {
       ) : null}
       closingNotice={closingNotice}
       onRefresh={refresh}
-      onAddTeam={startAddTeam}
-      onAddObject={startAddObject}
+      onAddTask={addTask}
       onPaste={paste}
       onOpenTask={openTask}
+      onOpenChat={openObjectChat}
       onEditTask={editTask}
-      onCopyTask={copy}
+      onCopyTask={setCopiedTask}
       onDeleteTask={setDeleting}
       onCloseNotice={closeNotice}
       onOpenNotice={openNotice}
@@ -491,8 +445,11 @@ function PlanScreenContent() {
           отступ на её высоту — внутри карточки дня (см. DayCard, bottomInset) */}
       <SafeAreaView style={s.container} edges={['top']}>
         <View style={s.topBar}>
-          {/* Кнопок в шапке стало пять: на узком экране заголовок уменьшается, а не выталкивает кнопки за край */}
-          <Text style={s.title} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>План-график</Text>
+          {/* Кнопок в шапке до пяти: на узком экране дата уменьшается, а не выталкивает кнопки за край */}
+          <View style={s.day}>
+            <Text style={s.date} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{formatDayShort(current, today)}</Text>
+            <Text style={s.weekDay} numberOfLines={1}>{formatDay(current, today).weekDay}</Text>
+          </View>
           <View style={s.actions}>
             <TouchableOpacity
               style={s.actionButton}
@@ -552,7 +509,7 @@ function PlanScreenContent() {
           data={days}
           renderItem={renderDay}
           keyExtractor={(date) => date}
-          extraData={[entries, today, me, copied, refreshing, pasting, current, notices, closingNotice, chat, deletingTask]}
+          extraData={[entries, today, me, copied, refreshing, pasting, current, notices, closingNotice, deletingTask]}
           initialScrollIndex={indexOf(current)}
           getItemLayout={(_, index) => ({ length: SCREEN_WIDTH, offset: SCREEN_WIDTH * index, index })}
           horizontal
@@ -589,40 +546,6 @@ function PlanScreenContent() {
           onClose={() => setNotificationsVisible(false)}
           onCloseNotice={closeNotice}
           onOpenNotice={openNotice}
-        />
-
-        <ExecutorPickerSheet
-          visible={picker === 'executor'}
-          selected={adding?.executor}
-          onPick={pickExecutor}
-          onClose={() => { setPicker(null); setAdding(null); }}
-          onDismiss={onDismiss}
-        />
-
-        <ObjectPickerSheet
-          visible={picker === 'object'}
-          initialBrigade={adding?.executor?.type === 'brigade' ? { id: adding.executor.brigade_id, name: adding.executor.name } : null}
-          onPick={pickObject}
-          onClose={() => { setPicker(null); setAdding(null); }}
-          onDismiss={onDismiss}
-        />
-
-        <ForeignObjectDialog object={foreignObject} onCancel={() => { setForeignObject(null); setAdding(null); }} onContinue={createTask} />
-
-        <EditCommentModal
-          visible={!!chat.editingComment}
-          comment={chat.editingComment}
-          onClose={chat.handleCancelEdit}
-          onSave={chat.handleUpdateComment}
-          loading={chat.updatingComment}
-        />
-
-        <DeleteConfirmModal
-          visible={!!chat.deleteTarget}
-          title="Удалить сообщение?"
-          message=""
-          onCancel={chat.cancelDelete}
-          onConfirm={chat.confirmDeleteComment}
         />
 
         <Dialog
@@ -664,16 +587,21 @@ const makeStyles = (theme) => StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 6,
   },
-  title: {
-    flexShrink: 1,
-    fontSize: 30,
-    fontWeight: '700',
+  day: {
+    flex: 1,
+  },
+  date: {
+    fontSize: 20,
+    fontWeight: '600',
     color: theme.text,
-    letterSpacing: 0.2,
+  },
+  weekDay: {
+    fontSize: 14,
+    color: theme.textSecondary,
   },
   actions: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 6,
     marginLeft: 8,
   },
   actionButton: {

@@ -42,7 +42,6 @@ export const AttendanceBlock = ({ s, theme, block, taskId, staffId, serverNowIso
         kind: 'confirm', taskId, body: confirmBody(block, checked, driverChecked, can), staffId, date: block.date,
       });
       if (result.data?.attendance) onChanged(result.data.attendance);
-      Toast.show({ type: 'success', text1: 'Подтверждено', position: 'top' });
     } catch (error) {
       Toast.show({ type: 'error', text1: 'Не подтверждено', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
     } finally {

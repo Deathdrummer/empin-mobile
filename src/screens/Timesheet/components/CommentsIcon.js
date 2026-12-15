@@ -28,9 +28,6 @@ export const CommentsIcon = ({ count }) => {
 
 const styles = StyleSheet.create({
   container: {
-    position: 'absolute',
-    bottom: -10,
-    left: 0,
     flexDirection: 'row',
     alignItems: 'center',
   },

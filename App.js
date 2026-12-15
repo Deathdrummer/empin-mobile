@@ -3,7 +3,6 @@ import { View, ActivityIndicator, StyleSheet, StatusBar, Platform } from 'react-
 import * as NavigationBar from 'expo-navigation-bar';
 import * as SystemUI from 'expo-system-ui';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Toast from 'react-native-toast-message';
 import { ActionSheetProvider } from '@expo/react-native-action-sheet';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -45,6 +44,7 @@ import { useMessengerSync } from './src/hooks/useMessengerSync';
 import { navigationRef } from './src/services/navigationRef';
 import { GlobalCallModal } from './src/components/messenger/GlobalCallModal';
 import { IncomingShare } from './src/components/messenger/IncomingShare';
+import { AppToast } from './src/components/ui/AppToast';
 import {
   startPushRegistration,
   unregisterPushNotifications,
@@ -52,10 +52,48 @@ import {
 import { disableIosVoip, unregisterIosVoipToken } from './src/services/iosVoip';
 import { restoreThemePreference, useTheme } from './src/theme';
 import { STATUS_BAR_HIDDEN } from './src/utils/statusBar';
+import { overTaskSheet } from './src/utils/taskSheet';
 import { restoreChatSounds } from './src/services/chatSounds';
 import { getOpenChatsOnStart, START_SCREEN_STORAGE_KEY } from './src/services/startScreen';
 
 const Stack = createNativeStackNavigator();
+
+const TOAST_TOP = (initialWindowMetrics?.insets.top ?? 0) + 8;
+
+// Карточка задания — шторка снизу, закрывается свайпом вниз. На iPhone — системная: сверху виден край экрана под ней
+const taskSheetOptions = (theme) => ({
+  presentation: 'formSheet',
+  sheetAllowedDetents: [Platform.OS === 'ios' ? 1 : 0.95],
+  sheetCornerRadius: 22,
+  contentStyle: { backgroundColor: theme.sheet },
+});
+
+const screenOptions = ({ navigation, route }) => ({
+  headerShown: false,
+  // Над шторкой — на весь экран, а не карточкой поверх карточки
+  ...(overTaskSheet(navigation.getState().routes, route.key) ? { presentation: 'fullScreenModal' } : null),
+});
+
+// iPhone: шторка задания и экраны над ней открываются поверх приложения — уведомления у каждого свои (Toast).
+// Экранам над шторкой корневой SafeAreaProvider отступов не даёт — у них свой
+const screenLayout = ({ children, navigation, route }) => {
+  if (Platform.OS !== 'ios') return children;
+  if (route.name === 'Task') {
+    return (
+      <>
+        {children}
+        <AppToast topOffset={16} />
+      </>
+    );
+  }
+  if (!overTaskSheet(navigation.getState().routes, route.key)) return children;
+  return (
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      {children}
+      <AppToast topOffset={TOAST_TOP} />
+    </SafeAreaProvider>
+  );
+};
 
 // Вход старого сервера (empin-pro.ru): там снимаются push и VoIP этого телефона. Вызов при загрузке модуля:
 // index.js импортирует App раньше фоновых обработчиков (push звонка на Android, VoIP на iPhone), поэтому token
@@ -208,7 +246,7 @@ export default function App() {
               <View style={[styles.appContainer, { backgroundColor: theme.background }]}>
                 {isLoggedIn ? (
                   <NavigationContainer ref={navigationRef} theme={navigationTheme}>
-                    <Stack.Navigator screenOptions={{ headerShown: false }}>
+                    <Stack.Navigator screenOptions={screenOptions} screenLayout={screenLayout}>
                       <Stack.Screen name="MainTabs">
                         {() => <MainTabsNavigator initialRouteName={startRoute} onLogout={handleLogout} />}
                       </Stack.Screen>
@@ -218,7 +256,7 @@ export default function App() {
                       <Stack.Screen name="ChatInfo" component={ChatInfoScreen} />
                       <Stack.Screen name="ChatMedia" component={ChatMediaScreen} />
                       <Stack.Screen name="ChatArchive" component={ChatArchiveScreen} />
-                      <Stack.Screen name="Task" component={TaskScreen} />
+                      <Stack.Screen name="Task" component={TaskScreen} options={taskSheetOptions(theme)} />
                       <Stack.Screen name="TaskForm" component={TaskFormScreen} />
                       <Stack.Screen name="Turv" component={TurvScreen} />
                       <Stack.Screen name="Report" component={ReportScreen} />
@@ -231,7 +269,7 @@ export default function App() {
                 )}
                 {/* Полоска плеера голосовых поверх экранов без своей полоски */}
                 {isLoggedIn && <VoicePlayerOverlay />}
-                <Toast />
+                <AppToast topOffset={TOAST_TOP} />
                 {isLoggedIn && <GlobalCallModal />}
                 <IncomingShare isLoggedIn={isLoggedIn} />
               </View>

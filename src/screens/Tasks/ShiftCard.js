@@ -66,7 +66,6 @@ export const ShiftCard = ({ staffId, refreshKey = 0 }) => {
     try {
       const result = await submitAttendance({ kind: 'mark', body: choice.body, staffId, date: today });
       if (result.data) reload();
-      else Toast.show({ type: 'info', text1: 'Вы отметились', position: 'top' });
     } catch (error) {
       Toast.show({ type: 'error', text1: 'Отметка не принята', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
     } finally {
@@ -102,7 +101,6 @@ export const ShiftCard = ({ staffId, refreshKey = 0 }) => {
       const result = await submitAttendance({ kind: 'crew', body: { brigade_id: target.id, staff_ids: selected }, staffId, date: today });
       setDeclaring(null);
       if (result.data) reload();
-      else Toast.show({ type: 'info', text1: 'Состав заявлен', position: 'top' });
     } catch (error) {
       Toast.show({ type: 'error', text1: 'Заявка состава не принята', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
     } finally {
