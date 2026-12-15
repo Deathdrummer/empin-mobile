@@ -12,6 +12,8 @@ import { CachedImage } from '../../components/ui/CachedImage';
 import { AttachmentSheet } from '../../components/chat/AttachmentSheet';
 import { ViewerHeader } from '../../components/chat/ViewerHeader';
 import { PickerSheet } from '../Tasks/PickerSheet';
+import { ReportShiftSections } from '../Tasks/AttendanceBlock';
+import { useReportShift } from '../../hooks/useReportShift';
 import { emitTasksChanged, subscribeAccessChanged, useProductionMe, useToday } from '../../services/production';
 import { prepareMediaForUpload } from '../../services/mediaPrepare';
 import {
@@ -23,13 +25,15 @@ import {
   photoRemovable, photosLeft, queuedAfterReply, reportBody, reportFields, reportMode, reportPeople, reportStatusTitle,
   rowPlanText, rowsFrom, rowWarning, scaleText, staleReportReply, validateReport, workSections,
 } from '../../utils/reports';
+import { confirmBeforeApprove, reportConfirmButton } from '../../utils/attendance';
 import { dayLabelWithDate, executorTitle, formatQuantity, formatReadiness, formatStamp, isOfflineError, shortName, vehicleTitle } from '../../utils/tasks';
 import { resolveMediaUri } from '../../utils/mediaUri';
 import { getUserFacingError } from '../../utils/userFacingError';
 
 /**
- * Отчёт по заданию (п. 8.4): шапка из задания, статус и кто что сделал, позиции с планом и согласованным по объекту,
- * фото, свободное поле, проценты задания и объекта, действия по правам, история
+ * Отчёт по заданию (п. 8.4): шапка из задания, статус и кто что сделал, согласующему — смена и техника с подтверждением
+ * выхода (правки заказчика 14.12, задача 13), позиции с планом и согласованным по объекту, фото, свободное поле,
+ * проценты задания и объекта, действия по правам, история
  */
 export default function ReportScreen({ navigation, route }) {
   const { task } = route.params || {};
@@ -140,6 +144,12 @@ export default function ReportScreen({ navigation, route }) {
 
   const buttons = decisionButtons({ report, mode, abilities, rows, context });
   const offline = state === 'offline';
+  // Согласующий — и создатель, согласующий свой отчёт: всё, что видит согласующий (П-ФК-18, П-ФК-35а)
+  const approverView = approving || !!buttons.approve;
+  // Смена и техника с подтверждением выхода — только согласующему (задача 13)
+  const { block: shiftBlock, fresh: shiftFresh, ready: shiftReady, shift } = useReportShift({
+    taskId, staffId, serverNowIso: me?.time?.now, enabled: approverView,
+  });
 
   const fail = (title, error) => Toast.show({
     type: 'error',
@@ -191,6 +201,16 @@ export default function ReportScreen({ navigation, route }) {
     }
     setBusy(kind);
     try {
+      // Согласующий подтверждает выход тем же нажатием: сначала смена и техника с выбранными флажками; не принято или
+      // ушло в очередь без связи — без согласования (задача 13)
+      const confirmation = kind === 'approve' ? confirmBeforeApprove(shiftBlock, shift, shiftFresh) : null;
+      if (confirmation) {
+        const sent = await shift.submit(confirmation);
+        if (!sent?.data) {
+          if (sent?.queued) Toast.show({ type: 'error', text1: 'Отчёт не согласован', text2: 'Нет связи', position: 'top' });
+          return;
+        }
+      }
       let result;
       if (kind === 'reject') result = await reportsAPI.reject(taskId, { revision: report.revision, comment: extra.comment || null });
       else if (kind === 'correct') result = await reportsAPI.correct(taskId, { revision: report.revision, ...body(), apply_object_percent: !!extra.apply });
@@ -330,9 +350,9 @@ export default function ReportScreen({ navigation, route }) {
   const people = reportPeople(report);
   const objectNow = context.readiness ?? null;
   const prefilled = report?.object_percent?.prefilled ?? null;
-  // Согласующий — и создатель, согласующий свой отчёт: всё, что видит согласующий (П-ФК-18, П-ФК-35а)
-  const approverView = approving || !!buttons.approve;
   const showNow = !!report && approverView && objectNow !== prefilled;
+  // Своя «Подтвердить» — когда «Согласовать» не подтвердит сама: её нет, она неактивна или блок не с сервера (задача 13)
+  const ownConfirm = reportConfirmButton(shift.button, !!buttons.approve && !offline && !buttons.approveBlocked, shiftFresh);
 
   return (
     <SafeAreaView style={s.container} edges={['top']}>
@@ -375,6 +395,8 @@ export default function ReportScreen({ navigation, route }) {
             <Text style={s.warningText}>{warning.message}</Text>
           </View>
         )) : null}
+
+        {approverView ? <ReportShiftSections s={s} theme={theme} block={shiftBlock} shift={shift} vehicle={task?.vehicle} button={ownConfirm} /> : null}
 
         <Text style={s.sectionTitle}>Виды работ</Text>
         <View style={[s.card, s.cardNoGap]}>
@@ -485,7 +507,7 @@ export default function ReportScreen({ navigation, route }) {
             {buttons.reject ? <DialogButton title="Отклонить" variant="danger" onPress={() => setRejecting({ comment: '' })} loading={busy === 'reject'} disabled={!!busy || offline} /> : null}
             {buttons.save ? <DialogButton title="Сохранить" onPress={() => saveAuthor(false)} loading={busy === 'save'} disabled={!!busy} /> : null}
             {buttons.submit ? <DialogButton title="Отправить" variant="primary" onPress={() => saveAuthor(true)} loading={busy === 'submit'} disabled={!!busy || buttons.submitBlocked} /> : null}
-            {buttons.approve ? <DialogButton title="Согласовать" variant="success" onPress={() => decide('approve')} loading={busy === 'approve'} disabled={!!busy || offline || buttons.approveBlocked} /> : null}
+            {buttons.approve ? <DialogButton title="Согласовать" variant="success" onPress={() => decide('approve')} loading={busy === 'approve'} disabled={!!busy || offline || buttons.approveBlocked || !shiftReady} /> : null}
             {mode === 'correct' && !editing && !offline ? <DialogButton title="Изменить" onPress={() => setEditing(true)} /> : null}
             {mode === 'correct' && editing ? (
               <>
@@ -640,6 +662,19 @@ const styles = (theme) => StyleSheet.create({
   rowBody: { flex: 1 },
   rowTitle: { fontSize: 16, color: theme.text },
   rowSub: { fontSize: 13, color: theme.textSecondary, marginTop: 1 },
+  // Смена и техника — строки карточки задания (screens/Tasks/AttendanceBlock.js) строками разделов окна
+  infoRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10, minHeight: 52 },
+  rowLabel: { fontSize: 12, color: theme.textMuted, marginBottom: 1 },
+  memberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.separator,
+  },
+  confirmRow: { flexDirection: 'row', paddingHorizontal: 14, paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.separator },
   flex: { flex: 1 },
   muted: { color: theme.textMuted },
   quantity: { fontSize: 15, fontWeight: '600', color: theme.text },

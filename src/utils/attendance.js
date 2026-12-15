@@ -1,4 +1,4 @@
-import { shortName, toDateKey } from './tasks.js';
+import { formatStamp, shortName, toDateKey } from './tasks.js';
 
 /** Логика выхода на смену без React (ТЗ, раздел 7): окно отметки, выбор бригады, подписи статусов */
 
@@ -161,10 +161,6 @@ export const markTitle = (mark) => (mark?.as_driver ? 'Водителем' : mar
 
 export const crewText = (crew) => (crew || []).map((person) => shortName(person.name)).filter(Boolean).join(', ');
 
-export const brigadeStatus = (brigade) => (brigade?.status === 'confirmed'
-  ? `Подтверждено: ${shortName(brigade.confirmed_by?.name)}`
-  : 'Не подтверждён');
-
 export const driverStatus = (driver) => {
   switch (driver?.status) {
     case 'confirmed': return `Подтверждено: ${shortName(driver.confirmed_by?.name)}`;
@@ -204,4 +200,90 @@ export const confirmBody = (block, checkedIds, driverChecked, can = { brigade: b
     shown_staff_ids: crew,
     driver: !!(can.driver && driverChecked),
   };
+};
+
+/**
+ * Подтверждение тем же нажатием «Согласовать» в окне отчёта (правки 14.12, задача 13): тело с выбранными флажками, если
+ * блок выхода только что с сервера (fresh; из сохранённой карточки — нет: сервер сверит с текущим составом, и
+ * отметившиеся позже окажутся снятыми), подтверждать можно, прежнее подтверждение не ждёт связи и есть что подтверждать
+ * (снят только водитель, а смену подтверждать нельзя, — нечего). shift — состояние useAttendanceConfirm; null —
+ * согласовать без подтверждения
+ */
+export const confirmBeforeApprove = (block, shift, fresh) => {
+  if (!block || !fresh || shift?.pending || !(shift?.can?.brigade || shift?.can?.driver)) return null;
+  const body = confirmBody(block, shift.checked, shift.driverChecked, shift.can);
+  return body.staff_ids === null && !body.driver ? null : body;
+};
+
+/**
+ * Своя кнопка «Подтвердить» в окне отчёта: при активной «Согласовать» и блоке выхода с сервера подтверждение уходит
+ * вместе с согласованием; неактивная «Подтвердить с 10:00» — всегда
+ */
+export const reportConfirmButton = (button, approveActive, fresh) => (button && (button.disabled || !approveActive || !fresh) ? button : null);
+
+// ---- Смена и техника в карточке задания и окне отчёта (правки заказчика 14.12, задачи 12, 13, 16) ----
+
+/** Зелёный шильдик «Подтвердил <ФИО>» у подтверждённой смены или водителя; иначе null */
+export const confirmedText = (part) => (part?.status === 'confirmed'
+  ? ['Подтвердил', shortName(part.confirmed_by?.name)].filter(Boolean).join(' ')
+  : null);
+
+/** «Изменено: <ФИО>, дд.мм чч:мм»; без времени (старый сервер) — «Изменено: <ФИО>» */
+export const changedText = (person, iso) => [`Изменено: ${shortName(person?.name)}`, formatStamp(iso)].filter(Boolean).join(', ');
+
+/**
+ * «Изменено» под строкой «Смена»: исправлено в ТУРВ, а смена не подтверждена или подтверждена раньше исправления.
+ * Без времени исправления (старый сервер) — при любом changed_by, как раньше
+ */
+export const shiftChangedText = (brigade) => {
+  if (!brigade?.changed_by) return null;
+  const changed = Date.parse(brigade.changed_at || '');
+  const confirmed = Date.parse(brigade.confirmed_at || '');
+  const earlier = brigade.status === 'confirmed' && !Number.isNaN(changed) && !Number.isNaN(confirmed) && changed <= confirmed;
+  return earlier ? null : changedText(brigade.changed_by, brigade.changed_at);
+};
+
+/** Шильдик задачи 16: «Выход не подтверждён: <кто не включил в заявку или не подтвердил>»; кто — неизвестно — без ФИО */
+export const memberNote = (member) => {
+  if (member?.state !== 'not_confirmed') return null;
+  return member.not_confirmed_by?.name ? `Выход не подтверждён: ${shortName(member.not_confirmed_by.name)}` : 'Выход не подтверждён';
+};
+
+/**
+ * Люди под строкой «Смена»: весь состав с состоянием (members); старый сервер — видимый состав (crew), все зелёные.
+ * marked — зелёным (отметился или засчитан), иначе серым; pills — «Заявил смену» у заявившего и шильдик задачи 16;
+ * marks — служебные пометки подтверждающему, checkable — флажок подтверждения: ровно те, кто уходит в confirmBody
+ */
+export const shiftMembers = (block) => {
+  const brigade = block?.brigade;
+  if (!brigade) return [];
+  const crew = new Map((brigade.crew || []).map((person) => [Number(person.id), person]));
+  const fromServer = Array.isArray(brigade.members);
+  const list = fromServer
+    ? brigade.members
+    : (brigade.crew || []).map((person) => ({ id: person.id, name: person.name, state: 'marked', not_confirmed_by: null }));
+  const declarer = brigade.declared_by?.id;
+  return list.map((member) => {
+    const person = crew.get(Number(member.id));
+    return {
+      id: member.id,
+      name: member.name,
+      marked: member.state === 'confirmed' || member.state === 'marked',
+      pills: [declarer != null && Number(declarer) === Number(member.id) ? 'Заявил смену' : null, memberNote(member)].filter(Boolean),
+      // «Нет в заявке» с сервера, знающего состав, — это шильдик «Выход не подтверждён: <заявивший>»
+      marks: person ? personMarks(fromServer ? { offline: person.offline, time_unverified: person.time_unverified } : person) : [],
+      checkable: !!person && person.in_crew !== false,
+    };
+  });
+};
+
+/**
+ * Строка «Водитель»: подтверждён — шильдик «Подтвердил <ФИО>»; исправлен в ТУРВ — «Изменено: <ФИО>, дд.мм чч:мм»;
+ * иначе статус текстом
+ */
+export const driverNote = (driver) => {
+  if (!driver) return { pill: null, text: null };
+  if (driver.status === 'confirmed') return { pill: confirmedText(driver), text: null };
+  if (driver.status === 'changed') return { pill: null, text: changedText(driver.changed_by, driver.changed_at) };
+  return { pill: null, text: driverStatus(driver) };
 };

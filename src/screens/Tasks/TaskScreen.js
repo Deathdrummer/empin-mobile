@@ -18,13 +18,16 @@ import {
   objectTitle, RIGHT, shortName, vehicleName, workTitle,
 } from '../../utils/tasks';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
+import { useAttendanceConfirm } from '../../hooks/useAttendanceConfirm';
 import { PickerSheet } from './PickerSheet';
-import { AttendanceBlock } from './AttendanceBlock';
+import { InfoRow } from './InfoRow';
+import { ConfirmRow, DriverRow, ShiftRow } from './AttendanceBlock';
 import { TaskReportSection } from '../Reports/TaskReportSection';
 
 /**
  * Карточка задания (п. 6.4; правки заказчика 14.12.2026) — шторка, закрывается свайпом вниз: объект, день, начальник
- * участка, исполнитель, техника и водитель, содержание с видами работ, отчёт и шкалы, участники (право 7), история
+ * участка, смена бригады с людьми или ответственный, техника и водитель с подтверждением выхода, содержание с видами
+ * работ, отчёт и шкалы, участники (право 7), история
  */
 export default function TaskScreen({ navigation, route }) {
   const { taskId, task: preview } = route.params || {};
@@ -109,6 +112,14 @@ export default function TaskScreen({ navigation, route }) {
     if (Number(item.taskId) === Number(taskId) && result?.attendance) setAttendance(result.attendance);
     load();
   }), [taskId, load]);
+  // Подтверждение выхода смены и водителя — в строках «Смена» и «Водитель» (правки 14.12, задачи 12, 13)
+  const shift = useAttendanceConfirm({
+    block: attendance,
+    taskId,
+    staffId: me?.staff?.id,
+    serverNowIso: me?.time?.now,
+    onChanged: (block) => { setAttendance(block); emitTasksChanged([block.date]); },
+  });
 
   const offline = state === 'offline';
   const abilities = task?.abilities || {};
@@ -254,30 +265,37 @@ export default function TaskScreen({ navigation, route }) {
         <View>
           <InfoRow s={s} theme={theme} icon="location" color="#5B6B8C" label="Расположение" value={object?.locality || 'Не указано'} />
           <InfoRow s={s} theme={theme} icon="person" color="#2F8A6C" label="Начальник участка" value={object?.responsible?.name ? shortName(object.responsible.name) : 'Не назначен'} />
-          <InfoRow
-            s={s}
-            theme={theme}
-            icon={executor?.type === 'brigade' ? 'people' : 'person'}
-            color="#1F7FA8"
-            label={executor?.type === 'brigade' ? 'Бригада' : 'Исполнитель'}
-            value={executor?.type === 'brigade' ? executorTitle(executor) : shortName(executor?.name) || executorTitle(executor)}
-            sub={executor?.foreman?.name ? `Бригадир: ${shortName(executor.foreman.name)}` : null}
-          />
+          {/* Бригада — «Смена» с людьми; сотрудник — «Ответственный», а отметился в бригаде — и её смена */}
+          {executor?.type === 'brigade' ? (
+            <ShiftRow
+              s={s}
+              theme={theme}
+              label="Смена"
+              value={executorTitle(executor)}
+              lines={[executor.foreman?.name ? `Бригадир: ${shortName(executor.foreman.name)}` : null]}
+              block={attendance}
+              shift={shift}
+            />
+          ) : (
+            <>
+              <InfoRow s={s} theme={theme} icon="person" color="#1F7FA8" label="Ответственный" value={shortName(executor?.name) || executorTitle(executor)} />
+              {attendance?.brigade ? <ShiftRow s={s} theme={theme} label="Смена" value={attendance.brigade.name} block={attendance} shift={shift} /> : null}
+            </>
+          )}
           {vehicle ? (
             <>
               <InfoRow s={s} theme={theme} icon="car" color="#4E7A2B" label="Техника" value={vehicleName(vehicle)} />
-              <InfoRow
+              <DriverRow
                 s={s}
                 theme={theme}
-                icon="person"
-                color="#4E7A2B"
-                label="Водитель"
                 value={driver?.name ? shortName(driver.name) : 'Без водителя'}
-                sub={driver && driver.assigned === false ? 'Водитель не закреплён за этой машиной' : null}
-                warning={driver && driver.assigned === false}
+                warning={driver && driver.assigned === false ? 'Водитель не закреплён за этой машиной' : null}
+                block={attendance}
+                shift={shift}
               />
             </>
           ) : null}
+          <ConfirmRow s={s} shift={shift} />
         </View>
 
         <Text style={s.sectionTitle}>Задание</Text>
@@ -290,16 +308,6 @@ export default function TaskScreen({ navigation, route }) {
           {task.text || !works.length ? <Text style={[s.taskText, !task.text && s.muted]}>{task.text || 'Текст не задан'}</Text> : null}
           {creator?.name ? <Text style={s.rowSub}>{`Создал: ${shortName(creator.name)}`}</Text> : null}
         </View>
-
-        <AttendanceBlock
-          s={s}
-          theme={theme}
-          block={attendance}
-          taskId={task.id}
-          staffId={me?.staff?.id}
-          serverNowIso={me?.time?.now}
-          onChanged={(block) => { setAttendance(block); emitTasksChanged([task.date]); }}
-        />
 
         <TaskReportSection
           s={s}
@@ -441,20 +449,6 @@ export default function TaskScreen({ navigation, route }) {
   );
 }
 
-const InfoRow = ({ s, theme, icon, color, label, value, sub, warning }) => (
-  <View style={s.infoRow}>
-    <View style={[s.rowIcon, { backgroundColor: color }]}>
-      <Ionicons name={icon} size={16} color="#FFFFFF" />
-    </View>
-    <View style={s.rowBody}>
-      <Text style={s.rowLabel}>{label}</Text>
-      <Text style={s.rowTitle}>{value}</Text>
-      {sub ? <Text style={[s.rowSub, warning && { color: theme.accentText }]}>{sub}</Text> : null}
-    </View>
-    {warning ? <Ionicons name="warning" size={18} color={theme.accentText} /> : null}
-  </View>
-);
-
 const ActionRow = ({ s, theme, icon, title, subtitle, onPress, border, danger }) => (
   <Pressable style={({ pressed }) => [s.row, border && s.rowBorder, pressed && { backgroundColor: theme.surfacePressed }]} onPress={onPress}>
     <Ionicons name={icon} size={22} color={danger ? theme.danger : theme.accent} style={s.actionIcon} />
@@ -490,6 +484,9 @@ const styles = (theme) => StyleSheet.create({
   dayPillText: { fontSize: 13, fontWeight: '700', color: theme.text },
   todayPillText: { color: theme.onAccent },
   infoRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8 },
+  // Люди смены — под строкой «Смена»: флажок в колонке значков, ФИО под названием бригады
+  memberRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 4 },
+  confirmRow: { flexDirection: 'row', paddingVertical: 8 },
   sectionHead: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', paddingRight: 4 },
   sectionTitle: { fontSize: 13, fontWeight: '600', color: theme.textSecondary, marginTop: 22, marginBottom: 8, marginLeft: 4 },
   card: { backgroundColor: theme.surfaceAlt, borderRadius: 14, overflow: 'hidden', marginTop: 12 },

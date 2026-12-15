@@ -2,7 +2,7 @@
  * Логика отчёта по заданию (ТЗ, раздел 8) без React: статусы, позиции, превышение проекта и работы вне плана по
  * правам 11–14, какие кнопки показать, тело запроса
  */
-import { formatQuantity, formatReadiness, formatStamp, shortName } from './tasks.js';
+import { formatQuantity, formatReadiness, formatStamp, shortName, workTitle } from './tasks.js';
 
 export const REPORT_STATUS = {
   draft: 'Черновик',
@@ -277,6 +277,67 @@ export const reportPeople = (report) => [
   report?.status === 'rejected' && report.decided_by && signed('Отклонил', report.decided_by, report.decided_at),
   ...reportDecision(report),
 ].filter(Boolean);
+
+/** Количество для сравнения: согласованное с заданием без ошибок дробей; нет — 0 */
+const thousandths = (value) => Math.round((Number(value) || 0) * 1000);
+
+/**
+ * Строки отчёта в карточке задания (правки 14.12, задача 18) плашками: не согласован — строки отчёта по порядку с
+ * заявленным количеством, без значков; согласован — сначала работы задания по порядку задания: done (галочка) —
+ * согласовано не меньше задания, у работы без количества — больше нуля, иначе short (крестик); потом строки не из
+ * задания — extra (плюс), с согласованным 0 не показываются. На плашке — согласованное количество, у работы задания
+ * без строки — только название. offPlan (серая) — in_plan строки отчёта, у работы задания без строки — работы задания
+ *
+ * @returns {{key: string, title: string, offPlan: boolean, mark: 'done'|'short'|'extra'|null}[]}
+ */
+export const reportCardRows = (report, works) => {
+  const items = report?.items || [];
+  if (report?.status !== 'approved') {
+    return items.map((item) => ({ key: `r${item.work_type_id}`, title: workTitle({ ...item, quantity: item.declared }), offPlan: item.in_plan === false, mark: null }));
+  }
+  const byId = new Map(items.map((item) => [Number(item.work_type_id), item]));
+  const taskWorks = works || [];
+  const inTask = new Set(taskWorks.map((work) => Number(work.work_type_id)));
+  const planned = taskWorks.map((work) => {
+    const item = byId.get(Number(work.work_type_id));
+    const approved = thousandths(item?.approved);
+    const hasQuantity = work.quantity !== null && work.quantity !== undefined;
+    return {
+      key: `t${work.work_type_id}`,
+      // Вида работ нет в справочнике ERP (name, unit — null) — название и единица из задания
+      title: item ? workTitle({ name: item.name ?? work.name, unit: item.unit ?? work.unit, quantity: item.approved }) : work.name || 'Вид работ',
+      offPlan: (item || work).in_plan === false,
+      mark: !!item && (hasQuantity ? approved >= thousandths(work.quantity) : approved > 0) ? 'done' : 'short',
+    };
+  });
+  const extra = items
+    .filter((item) => !inTask.has(Number(item.work_type_id)) && thousandths(item.approved) > 0)
+    .map((item) => ({ key: `r${item.work_type_id}`, title: workTitle({ ...item, quantity: item.approved }), offPlan: item.in_plan === false, mark: 'extra' }));
+  return [...planned, ...extra];
+};
+
+/**
+ * Блок «Отчёт» в карточке задания: под статусом — «Создал» у черновика и «Отклонил» у отклонённого; панель (строки,
+ * текст, шильдики «Заявил» и «Согласовал», «Изменено») — если в отчёте есть строки или текст. Старый сервер (нет
+ * items) — без панели, под статусом две последние строки «кто что сделал», как раньше
+ */
+export const reportCard = (report, works) => {
+  if (!report) return { people: [], panel: null };
+  if (!Array.isArray(report.items)) return { people: reportPeople(report).slice(-2), panel: null };
+  return {
+    people: [
+      report.status === 'draft' && report.author && signed('Создал', report.author),
+      report.status === 'rejected' && report.decided_by && signed('Отклонил', report.decided_by, report.decided_at),
+    ].filter(Boolean),
+    panel: report.items.length || report.text ? {
+      rows: reportCardRows(report, works),
+      text: report.text || null,
+      submitted: report.submitted_by ? `Заявил ${shortName(report.submitted_by.name)}` : null,
+      approved: report.status === 'approved' && report.decided_by ? `Согласовал ${shortName(report.decided_by.name)}` : null,
+      edited: report.edited_by ? signed('Изменено', report.edited_by, report.edited_at) : null,
+    } : null,
+  };
+};
 
 /** Фото в отчёте — не больше 30, как на сервере (report-rules.ts, MAX_REPORT_PHOTOS) */
 export const MAX_REPORT_PHOTOS = 30;

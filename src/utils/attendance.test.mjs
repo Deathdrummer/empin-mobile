@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BADGE_FROM, brigadeStatus, confirmAllowed, confirmBody, confirmButton, confirmOpen, crewText, crewWindowOpen, dayState,
-  driverStatus, markChoices, markedBrigade, markTitle, markWindowOpen, orgMinutes, outboxDay, outboxRejectedTitle, pendingConfirm,
-  personMarks, untilOrgTime,
+  BADGE_FROM, changedText, confirmAllowed, confirmBeforeApprove, confirmBody, confirmButton, confirmedText, confirmOpen, crewText,
+  crewWindowOpen, dayState, driverNote, driverStatus, markChoices, markedBrigade, markTitle, markWindowOpen, memberNote, orgMinutes,
+  outboxDay, outboxRejectedTitle, pendingConfirm, personMarks, reportConfirmButton, shiftChangedText, shiftMembers, untilOrgTime,
 } from './attendance.js';
 
 // Сервер в Москве (+03:00); телефон может быть в любом поясе — считаем по смещению из серверного «сейчас»
@@ -48,9 +48,10 @@ test('плашка после отметки: бригада, подпись, с
   assert.equal(markedBrigade({ mark: { as_driver: true }, brigades: [{ id: 1 }] }), null);
 });
 
-test('статусы бригады и водителя (П-ЗД-39, П-СМ-21а)', () => {
-  assert.equal(brigadeStatus({ status: 'unconfirmed' }), 'Не подтверждён');
-  assert.equal(brigadeStatus({ status: 'confirmed', confirmed_by: { name: 'Сидоров Сидор Сидорович' } }), 'Подтверждено: Сидоров С. С.');
+test('статусы водителя; «Подтвердил» — только у подтверждённого (П-ЗД-39, П-СМ-21а, задача 13)', () => {
+  assert.equal(confirmedText({ status: 'unconfirmed', confirmed_by: null }), null);
+  assert.equal(confirmedText({ status: 'confirmed', confirmed_by: { name: 'Сидоров Сидор Сидорович' } }), 'Подтвердил Сидоров С. С.');
+  assert.equal(confirmedText(null), null);
   assert.equal(driverStatus({ status: 'in_brigade' }), 'Отметился в бригаде');
   assert.equal(driverStatus({ status: 'not_marked' }), 'Не отметился');
   assert.equal(driverStatus({ status: 'unconfirmed' }), 'Не подтверждён');
@@ -198,4 +199,117 @@ test('значок с 17:00: открытый экран обновляется 
   // Телефон в другом поясе: считается по смещению организации
   assert.equal(untilOrgTime(BADGE_FROM, '2026-11-19T07:00:00+05:00', Date.parse('2026-11-19T11:00:00Z')), 60 * 60000);
   assert.equal(untilOrgTime(BADGE_FROM, null, at('16:00')), null);
+});
+
+// Смена и техника (правки 14.12, задачи 12, 13, 16): время изменения — без пояса, по часам телефона, как в formatStamp
+const person = (id, name) => ({ id, name });
+
+test('люди смены: весь состав с состояниями, зелёные — отметившиеся и засчитанные, шильдики заявившего и задачи 16', () => {
+  const block = {
+    brigade: {
+      status: 'unconfirmed',
+      declared_by: person(1, 'Забавин Андрей Викторович'),
+      crew: [{ id: 1, name: 'Забавин Андрей Викторович', in_crew: true, offline: true }, { id: 2, name: 'Дашков Сергей Иванович', in_crew: false, time_unverified: true }],
+      members: [
+        { id: 1, name: 'Забавин Андрей Викторович', state: 'marked', not_confirmed_by: null },
+        { id: 2, name: 'Дашков Сергей Иванович', state: 'not_confirmed', not_confirmed_by: person(1, 'Забавин Андрей Викторович') },
+        { id: 3, name: 'Петров Пётр', state: 'none', not_confirmed_by: null },
+      ],
+    },
+  };
+  assert.deepEqual(shiftMembers(block), [
+    { id: 1, name: 'Забавин Андрей Викторович', marked: true, pills: ['Заявил смену'], marks: ['без связи'], checkable: true },
+    // «Нет в заявке» — это шильдик «Выход не подтверждён: <заявивший>»; флажка нет — его нет в теле подтверждения
+    { id: 2, name: 'Дашков Сергей Иванович', marked: false, pills: ['Выход не подтверждён: Забавин А. В.'], marks: ['время не проверено'], checkable: false },
+    { id: 3, name: 'Петров Пётр', marked: false, pills: [], marks: [], checkable: false },
+  ]);
+  // Флажки — ровно те, кто уходит в подтверждение
+  assert.deepEqual(confirmBody(block, [1, 2], true, { brigade: true, driver: false }).shown_staff_ids,
+    shiftMembers(block).filter((m) => m.checkable).map((m) => m.id));
+  // Подтверждённая смена: засчитанные зелёные, без пометок у того, кто не подтверждает
+  const confirmed = { brigade: { status: 'confirmed', crew: [person(5, 'Иванов Иван')], members: [{ ...person(5, 'Иванов Иван'), state: 'confirmed', not_confirmed_by: null }] } };
+  assert.deepEqual(shiftMembers(confirmed).map((m) => [m.marked, m.marks, m.checkable]), [[true, [], true]]);
+  // Будущий день — все серые, флажков нет; пустой состав
+  assert.deepEqual(shiftMembers({ brigade: { crew: [], members: [{ ...person(7, 'Сидоров Сидор'), state: 'none', not_confirmed_by: null }] } })
+    .map((m) => [m.marked, m.checkable]), [[false, false]]);
+  assert.deepEqual(shiftMembers({ brigade: { crew: [], members: [] } }), []);
+  assert.deepEqual(shiftMembers({ brigade: null, driver: {} }), []);
+  assert.deepEqual(shiftMembers(null), []);
+});
+
+test('старый сервер без members: видимый состав, все зелёные, пометки подтверждающему как раньше', () => {
+  const block = {
+    brigade: {
+      status: 'unconfirmed',
+      declared_by: person(1, 'Забавин Андрей'),
+      crew: [{ id: 1, name: 'Забавин Андрей', in_crew: true }, { id: 2, name: 'Дашков Сергей', in_crew: false, offline: true }],
+    },
+  };
+  assert.deepEqual(shiftMembers(block), [
+    { id: 1, name: 'Забавин Андрей', marked: true, pills: ['Заявил смену'], marks: [], checkable: true },
+    { id: 2, name: 'Дашков Сергей', marked: true, pills: [], marks: ['нет в заявке', 'без связи'], checkable: false },
+  ]);
+});
+
+test('«Выход не подтверждён»: кто не включил или не подтвердил; снят в ТУРВ — без ФИО (задача 16)', () => {
+  assert.equal(memberNote({ state: 'not_confirmed', not_confirmed_by: person(9, 'Миляев Алексей Викторович') }), 'Выход не подтверждён: Миляев А. В.');
+  assert.equal(memberNote({ state: 'not_confirmed', not_confirmed_by: null }), 'Выход не подтверждён');
+  assert.equal(memberNote({ state: 'marked', not_confirmed_by: null }), null);
+  assert.equal(memberNote({ state: 'none' }), null);
+  assert.equal(memberNote(undefined), null);
+});
+
+test('«Изменено» у смены: исправлено после подтверждения или до него без подтверждения; старый сервер — без времени (задача 13)', () => {
+  const changed = { changed_by: person(4, 'Админов Админ'), changed_at: '2026-12-15T11:20:00' };
+  assert.equal(changedText(changed.changed_by, changed.changed_at), 'Изменено: Админов А., 15.12 11:20');
+  assert.equal(changedText(changed.changed_by, null), 'Изменено: Админов А.');
+  // Не подтверждена — видно
+  assert.equal(shiftChangedText({ status: 'unconfirmed', confirmed_at: null, ...changed }), 'Изменено: Админов А., 15.12 11:20');
+  // Подтверждена позже исправления — исправление перекрыто подтверждением
+  assert.equal(shiftChangedText({ status: 'confirmed', confirmed_at: '2026-12-15T12:00:00', ...changed }), null);
+  // Исправлено после подтверждения — видны и подтвердивший, и изменивший
+  assert.equal(shiftChangedText({ status: 'confirmed', confirmed_at: '2026-12-15T10:30:00', ...changed }), 'Изменено: Админов А., 15.12 11:20');
+  // Старый сервер: времени нет — как раньше
+  assert.equal(shiftChangedText({ status: 'confirmed', confirmed_at: '2026-12-15T12:00:00', changed_by: changed.changed_by }), 'Изменено: Админов А.');
+  assert.equal(shiftChangedText({ status: 'confirmed', changed_by: null }), null);
+  assert.equal(shiftChangedText(null), null);
+});
+
+test('строка водителя: «Подтвердил» шильдиком, «Изменено» с временем, остальное статусом (задача 13)', () => {
+  assert.deepEqual(driverNote({ status: 'confirmed', confirmed_by: person(3, 'Руденко Роман') }), { pill: 'Подтвердил Руденко Р.', text: null });
+  assert.deepEqual(driverNote({ status: 'changed', changed_by: person(4, 'Админов Админ'), changed_at: '2026-12-15T11:20:00' }),
+    { pill: null, text: 'Изменено: Админов А., 15.12 11:20' });
+  assert.deepEqual(driverNote({ status: 'changed', changed_by: person(4, 'Админов Админ') }), { pill: null, text: 'Изменено: Админов А.' });
+  assert.deepEqual(driverNote({ status: 'not_marked' }), { pill: null, text: 'Не отметился' });
+  assert.deepEqual(driverNote({ status: 'in_brigade' }), { pill: null, text: 'Отметился в бригаде' });
+  assert.deepEqual(driverNote({ status: 'unconfirmed' }), { pill: null, text: 'Не подтверждён' });
+  assert.deepEqual(driverNote(null), { pill: null, text: null });
+});
+
+test('«Согласовать» сначала подтверждает выбранное, если можно и не ждёт связи (задача 13)', () => {
+  const block = { brigade: { crew: [{ id: 1 }, { id: 2 }, { id: 3, in_crew: false }] }, driver: { status: 'unconfirmed' } };
+  const both = { brigade: true, driver: true };
+  const driverOnly = { brigade: false, driver: true };
+  const shift = (can, checked, driverChecked, pending = false) => ({ can, checked, driverChecked, pending });
+  assert.deepEqual(confirmBeforeApprove(block, shift(both, [1], false), true), { staff_ids: [1], shown_staff_ids: [1, 2], driver: false });
+  assert.deepEqual(confirmBeforeApprove(block, shift(both, [], false), true), { staff_ids: [], shown_staff_ids: [1, 2], driver: false });
+  assert.deepEqual(confirmBeforeApprove(block, shift(driverOnly, [], true), true), { staff_ids: null, shown_staff_ids: null, driver: true });
+  // Смену подтверждать нельзя, водителя сняли — подтверждать нечего (сервер ответил бы «Нечего подтверждать»)
+  assert.equal(confirmBeforeApprove(block, shift(driverOnly, [], false), true), null);
+  // Подтверждать нельзя (нет права, уже подтверждено, до 10:00) или прежнее ждёт связи — только согласование
+  assert.equal(confirmBeforeApprove(block, shift({ brigade: false, driver: false }, [1], true), true), null);
+  assert.equal(confirmBeforeApprove(block, shift(both, [1], true, true), true), null);
+  assert.equal(confirmBeforeApprove(null, shift(both, [], true), true), null);
+  // Блок из сохранённой карточки: состав мог измениться — согласование без подтверждения
+  assert.equal(confirmBeforeApprove(block, shift(both, [1], true), false), null);
+});
+
+test('своя кнопка «Подтвердить» в окне отчёта — когда «Согласовать» нет, неактивна или блок не с сервера (задача 13)', () => {
+  const now = { title: 'Подтвердить', disabled: false };
+  const later = { title: 'Подтвердить с 10:00', disabled: true };
+  assert.equal(reportConfirmButton(now, true, true), null);
+  assert.equal(reportConfirmButton(now, false, true), now);
+  assert.equal(reportConfirmButton(now, true, false), now);
+  assert.equal(reportConfirmButton(later, true, true), later);
+  assert.equal(reportConfirmButton(null, false, false), null);
 });

@@ -113,7 +113,7 @@ const scheduleRetry = () => {
   if ((queue || []).length) retryTimer = setTimeout(() => flushAttendance(), RETRY_MS);
 };
 
-/** Подтверждение из очереди принято: сохранённая карточка задания — с блоком «Выход» из ответа (откроется и без связи) */
+/** Подтверждение принято: сохранённая карточка задания — с блоком «Выход» из ответа (откроется и без связи) */
 const saveConfirmed = async (item, result) => {
   const own = account;
   const saved = result?.attendance ? await cachedTask(item.taskId) : null;
@@ -169,7 +169,11 @@ export const submitAttendance = async ({ kind, taskId = null, body, staffId, dat
   await load();
   const item = { uuid: newUuid(), kind, taskId, body, staffId, date, pressedAt: new Date().toISOString() };
   try {
-    return { data: await send(item, false) };
+    const data = await send(item, false);
+    // Подтверждение — и в сохранённой карточке задания: она и окно отчёта без связи откроются уже подтверждёнными.
+    // Учётку сменили, пока шёл запрос, — в кэш следующего сотрудника не пишем
+    if (kind === 'confirm' && own === account) saveConfirmed(item, data).catch(() => {});
+    return { data };
   } catch (error) {
     // Учётку сменили, пока шёл запрос, — в очередь следующего сотрудника не кладём
     if (!isOfflineError(error) || own !== account) throw error;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   checkPercent, checkRow, decisionButtons, rowPlanText, describeObjectEntry, describeReportEntry, parseNumber, reportBody, reportMark, reportMode,
   reportDecision, reportPeople, rowsFrom, validateReport, workSections, markRefused, settleRefusedQueue, outboxFailure, retryDelay,
-  keepRowsInput, keepsInputOnReply, photoRemovable, queuedAfterReply, reportFields, reportPrefetchIds,
+  keepRowsInput, keepsInputOnReply, photoRemovable, queuedAfterReply, reportFields, reportPrefetchIds, reportCard, reportCardRows,
 } from './reports.js';
 
 const context = {
@@ -273,4 +273,78 @@ test('ответ очереди, пока поля не правили: пове
   const approving = { ...reply, abilities: { approve: true }, report: { ...reply.report, status: 'submitted' } };
   assert.deepEqual(reportFields(approving, task, save).rows.map((row) => row.quantity), ['3']);
   assert.equal(reportFields(approving, task, save).form.text, 'Было');
+});
+
+// Блок «Отчёт» в карточке задания (правки 14.12, задача 18): задание — СИП 255 м, опоры без количества, кабель 10 м
+const taskWorks = [
+  { work_type_id: 1, name: 'Монтаж СИП', unit: 'м', quantity: 255, in_plan: true },
+  { work_type_id: 2, name: 'Опоры', unit: 'шт', quantity: null, in_plan: true },
+  { work_type_id: 3, name: 'Опиловка', unit: 'м', quantity: 10, in_plan: false },
+];
+const line = (id, name, unit, declared, approved, inPlan = true) => ({ work_type_id: id, name, unit, declared, approved, in_plan: inPlan });
+const view = (rows) => rows.map((row) => [row.title, row.mark, row.offPlan]);
+
+test('строки отчёта в карточке: не согласован — заявленное по порядку отчёта, без значков', () => {
+  const report = { status: 'submitted', items: [line(4, 'Шурфы', 'шт', 4, null, false), line(1, 'Монтаж СИП', 'м', 250, null)] };
+  assert.deepEqual(view(reportCardRows(report, taskWorks)), [['Шурфы 4 шт', null, true], ['Монтаж СИП 250 м', null, false]]);
+  assert.deepEqual(view(reportCardRows({ status: 'draft', items: [line(1, 'Монтаж СИП', 'м', null, null)] }, taskWorks)), [['Монтаж СИП', null, false]]);
+});
+
+test('строки отчёта в карточке: согласован — галочка, крестик, плюс; работы задания по порядку задания', () => {
+  const report = {
+    status: 'approved',
+    items: [
+      line(4, 'Шурфы', 'шт', 4, 4, false),
+      line(2, 'Опоры', 'шт', 3, 3),
+      line(1, 'Монтаж СИП', 'м', 255, 250),
+      line(5, 'Демонтаж', 'шт', 1, 0),
+    ],
+  };
+  assert.deepEqual(view(reportCardRows(report, taskWorks)), [
+    // Меньше задания — крестик
+    ['Монтаж СИП 250 м', 'short', false],
+    // Работа без количества — галочка, если согласовано больше нуля
+    ['Опоры 3 шт', 'done', false],
+    // Работы задания нет в отчёте — крестик, только название, цвет — по заданию
+    ['Опиловка', 'short', true],
+    // Сверх задания — плюс; согласовано 0 — строки нет
+    ['Шурфы 4 шт', 'extra', true],
+  ]);
+  // Всё количество и больше задания — галочка; без количества с согласованным 0 — крестик
+  const full = { status: 'approved', items: [line(1, 'Монтаж СИП', 'м', 255, 255), line(2, 'Опоры', 'шт', 1, 0), line(3, 'Опиловка', 'м', 10, 12.5, false)] };
+  assert.deepEqual(view(reportCardRows(full, taskWorks)), [['Монтаж СИП 255 м', 'done', false], ['Опоры 0 шт', 'short', false], ['Опиловка 12,5 м', 'done', true]]);
+  // Дроби не дают ложного крестика
+  assert.equal(reportCardRows({ status: 'approved', items: [line(1, 'Монтаж СИП', 'м', 0.3, 0.1 + 0.2)] }, [{ ...taskWorks[0], quantity: 0.3 }])[0].mark, 'done');
+  // Вида работ уже нет в справочнике ERP (name, unit — null): название и единица из задания
+  assert.equal(reportCardRows({ status: 'approved', items: [line(1, null, null, 5, 5)] }, taskWorks)[0].title, 'Монтаж СИП 5 м');
+});
+
+test('блок «Отчёт» в карточке: под статусом «Создал» у черновика и «Отклонил» у отклонённого, шильдики «Заявил» и «Согласовал»', () => {
+  const people = {
+    author: { name: 'Петров Пётр' },
+    submitted_by: { name: 'Петров Пётр' },
+    submitted_at: '2026-12-15T17:00:00',
+    decided_by: { name: 'Руденко Роман' },
+    decided_at: '2026-12-15T18:05:00',
+    edited_by: null,
+    edited_at: null,
+  };
+  const items = [line(1, 'Монтаж СИП', 'м', 255, 255)];
+  const approved = reportCard({ status: 'approved', text: 'Рядом газ', items, ...people, edited_by: { name: 'Админов Админ' }, edited_at: '2026-12-16T09:10:00' }, taskWorks);
+  assert.deepEqual(approved.people, []);
+  assert.deepEqual({ ...approved.panel, rows: approved.panel.rows.length }, {
+    rows: 3, text: 'Рядом газ', submitted: 'Заявил Петров П.', approved: 'Согласовал Руденко Р.', edited: 'Изменено: Админов А., 16.12 09:10',
+  });
+  const draft = reportCard({ status: 'draft', text: null, items, ...people, submitted_by: null, decided_by: null }, taskWorks);
+  assert.deepEqual([draft.people, draft.panel.submitted, draft.panel.approved], [['Создал: Петров П.'], null, null]);
+  const rejected = reportCard({ status: 'rejected', text: 'Текст', items: [], ...people }, taskWorks);
+  assert.deepEqual([rejected.people, rejected.panel.submitted, rejected.panel.approved, rejected.panel.rows], [['Отклонил: Руденко Р., 15.12 18:05'], 'Заявил Петров П.', null, []]);
+});
+
+test('блок «Отчёт» в карточке: старый сервер — только строка статуса, как раньше; без строк и текста — без панели', () => {
+  const old = { status: 'approved', author: { name: 'Петров Пётр' }, submitted_by: { name: 'Петров Пётр' }, decided_by: { name: 'Руденко Роман' }, decided_at: null };
+  assert.deepEqual(reportCard(old, taskWorks), { people: ['Заявил: Петров П.', 'Согласовал: Руденко Р.'], panel: null });
+  assert.deepEqual(reportCard({ ...old, items: [], text: null }, taskWorks), { people: [], panel: null });
+  assert.deepEqual(reportCard({ ...old, status: 'draft', items: [], text: null }, taskWorks), { people: ['Создал: Петров П.'], panel: null });
+  assert.deepEqual(reportCard(null, taskWorks), { people: [], panel: null });
 });

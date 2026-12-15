@@ -30,6 +30,8 @@ const light = {
   accentSoft: '#FCE4E6',
   // Плашка работы не из плана объекта — серая (макет заказчика 14.12)
   neutralSoft: 'rgba(20, 21, 26, 0.12)',
+  // Шильдики «Подтвердил», «Согласовал» — макет заказчика 14.12
+  successSoft: 'rgba(46, 158, 106, 0.16)',
   chatBackground: '#EFECEB',
   bubbleIn: '#FFFFFF',
   bubbleInText: '#14151A',
@@ -80,6 +82,8 @@ const dark = {
   accentText: '#FF6B78',
   accentSoft: '#3A1419',
   neutralSoft: 'rgba(255, 255, 255, 0.12)',
+  // Шильдики «Подтвердил», «Согласовал» — макет заказчика 14.12
+  successSoft: 'rgba(46, 158, 106, 0.28)',
   chatBackground: '#0D0D10',
   bubbleIn: '#1F1F25',
   bubbleInText: '#F2F2F4',

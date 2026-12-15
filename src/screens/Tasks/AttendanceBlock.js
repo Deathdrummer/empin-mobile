@@ -1,133 +1,160 @@
-import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
-import Toast from 'react-native-toast-message';
-import { Ionicons } from '@expo/vector-icons';
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { DialogButton } from '../../components/ui/Dialog';
-import { serverNow, submitAttendance, useAttendanceOutbox } from '../../services/attendance';
-import {
-  brigadeStatus, checkedCrew, confirmAllowed, confirmBody, confirmButton, driverStatus, pendingConfirm, personMarks,
-} from '../../utils/attendance';
-import { shortName } from '../../utils/tasks';
-import { getUserFacingError } from '../../utils/userFacingError';
+import { Pill } from '../../components/ui/Pill';
+import { confirmedText, driverNote, personMarks, shiftChangedText, shiftMembers } from '../../utils/attendance';
+import { shortName, vehicleName } from '../../utils/tasks';
+import { InfoRow } from './InfoRow';
 
 /**
- * Блок «Выход» в карточке задания (П-ЗД-39…43): видимый состав бригады на дату, водитель задания, статусы.
- * Подтверждающий снимает лишних и нажимает «Подтвердить» (с 10:00, и без связи — по серверным часам); добавить
- * человека нельзя. serverNowIso — серверное «сейчас» с поясом организации
+ * Смена и водитель — в карточке задания и в окне согласования отчёта (П-ЗД-39…43; правки заказчика 14.12, задачи 12,
+ * 13, 16): строка «Смена» с людьми бригады, строка «Водитель», кнопка «Подтвердить». shift — useAttendanceConfirm,
+ * block — блок выхода карточки задания. Стили s — экрана: infoRow, memberRow, confirmRow и строки карточки
  */
-export const AttendanceBlock = ({ s, theme, block, taskId, staffId, serverNowIso, onChanged }) => {
-  const outbox = useAttendanceOutbox(staffId);
-  // Подтверждение без связи ждёт отправки: «Подтверждено» — у того, что подтверждали (состав, водитель)
-  const waiting = pendingConfirm(outbox, taskId);
-  const pending = !!waiting;
+
+/** Флажок подтверждения — в колонке значков */
+const Check = ({ s, theme, on }) => (
+  <View style={s.rowIcon}>
+    <Ionicons name={on ? 'checkbox' : 'square-outline'} size={22} color={on ? theme.accent : theme.textMuted} />
+  </View>
+);
+
+const Waiting = ({ theme }) => <Ionicons name="cloud-offline-outline" size={18} color={theme.textSecondary} />;
+
+/**
+ * Строка «Смена»: «Подтвердил <ФИО>» после подтверждения (ждёт связи — «Подтверждено» и облако), «Изменено»; под ней
+ * люди бригады. Без блока выхода — только строка
+ */
+export const ShiftRow = ({ s, theme, label, value, lines = [], block, shift }) => {
   const brigade = block?.brigade;
-  const driver = block?.driver;
-  // Снятые подтверждающим: карточка перечитывается и при открытом блоке
-  const [unchecked, setUnchecked] = useState([]);
-  const [driverChecked, setDriverChecked] = useState(true);
-  const [busy, setBusy] = useState(false);
-
-  if (!block) return null;
-  const checked = checkedCrew(block, unchecked);
-  const nowMs = serverNow().getTime();
-  const can = { brigade: confirmAllowed(brigade, block, serverNowIso, nowMs), driver: confirmAllowed(driver, block, serverNowIso, nowMs) };
-  const canConfirm = !pending && (can.brigade || can.driver);
-  const button = confirmButton(block, canConfirm, pending, serverNowIso, nowMs);
-  const toggle = (id) => setUnchecked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
-
-  const confirm = async () => {
-    setBusy(true);
-    try {
-      const result = await submitAttendance({
-        kind: 'confirm', taskId, body: confirmBody(block, checked, driverChecked, can), staffId, date: block.date,
-      });
-      if (result.data?.attendance) onChanged(result.data.attendance);
-    } catch (error) {
-      Toast.show({ type: 'error', text1: 'Не подтверждено', text2: getUserFacingError(error, 'Попробуйте ещё раз.'), position: 'top' });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const Check = ({ on }) => <Ionicons name={on ? 'checkbox' : 'square-outline'} size={22} color={on ? theme.accent : theme.textMuted} />;
-
+  const waiting = !!shift.waiting?.brigade;
   return (
     <>
-      <Text style={s.sectionTitle}>Выход</Text>
-      <View style={[s.card, s.cardNoGap]}>
-        {brigade ? (
-          <>
-            <View style={s.row}>
-              <View style={[s.rowIcon, { backgroundColor: '#1F7FA8' }]}>
-                <Ionicons name="people" size={16} color="#FFFFFF" />
-              </View>
-              <View style={s.rowBody}>
-                <Text style={s.rowTitle}>{brigade.name}</Text>
-                <Text style={s.rowSub}>{waiting?.brigade ? 'Подтверждено' : brigadeStatus(brigade)}</Text>
-                {brigade.declared_by ? <Text style={s.rowSub}>{`Заявил состав: ${shortName(brigade.declared_by.name)}`}</Text> : null}
-                {brigade.changed_by ? <Text style={s.rowSub}>{`Изменено: ${shortName(brigade.changed_by.name)}`}</Text> : null}
-              </View>
-              {waiting?.brigade ? <Ionicons name="cloud-offline-outline" size={18} color={theme.textSecondary} /> : null}
-            </View>
-            {(brigade.crew || []).length ? brigade.crew.map((person) => {
-              const selectable = can.brigade && !pending && person.in_crew !== false;
-              const marks = personMarks(person);
-              return (
-                <Pressable
-                  key={person.id}
-                  style={[s.row, s.rowBorder]}
-                  onPress={selectable ? () => toggle(person.id) : undefined}
-                  disabled={!selectable}
-                  accessibilityRole={selectable ? 'checkbox' : undefined}
-                  accessibilityState={selectable ? { checked: checked.includes(person.id) } : undefined}
-                >
-                  {can.brigade && !pending ? <Check on={selectable && checked.includes(person.id)} /> : null}
-                  <View style={s.rowBody}>
-                    <Text style={[s.rowTitle, person.in_crew === false && s.muted]}>{shortName(person.name)}</Text>
-                    {marks.length ? <Text style={s.rowSub}>{marks.join(', ')}</Text> : null}
-                  </View>
-                </Pressable>
-              );
-            }) : (
-              <View style={[s.row, s.rowBorder]}>
-                <Text style={[s.rowTitle, s.muted]}>Нет отметившихся</Text>
-              </View>
-            )}
-          </>
-        ) : null}
-
-        {driver ? (
-          <Pressable
-            style={[s.row, brigade && s.rowBorder]}
-            onPress={can.driver && !pending ? () => setDriverChecked((on) => !on) : undefined}
-            disabled={!can.driver || pending}
-          >
-            {can.driver && !pending ? <Check on={driverChecked} /> : (
-              <View style={[s.rowIcon, { backgroundColor: '#4E7A2B' }]}>
-                <Ionicons name="car" size={16} color="#FFFFFF" />
-              </View>
-            )}
-            <View style={s.rowBody}>
-              <Text style={s.rowTitle}>{shortName(driver.name)}</Text>
-              <Text style={s.rowSub}>{`Водитель · ${waiting?.driver ? 'Подтверждено' : driverStatus(driver)}`}</Text>
-              {personMarks(driver).length ? <Text style={s.rowSub}>{personMarks(driver).join(', ')}</Text> : null}
-            </View>
-            {waiting?.driver ? <Ionicons name="cloud-offline-outline" size={18} color={theme.textSecondary} /> : null}
-          </Pressable>
-        ) : null}
-
-        {button ? (
-          <View style={[s.row, s.rowBorder]}>
-            <DialogButton
-              title={button.title}
-              variant="primary"
-              onPress={confirm}
-              disabled={button.disabled}
-              loading={busy}
-            />
-          </View>
-        ) : null}
-      </View>
+      <InfoRow
+        s={s}
+        theme={theme}
+        Icon={MaterialCommunityIcons}
+        icon="account-hard-hat"
+        color="#1F7FA8"
+        label={label}
+        value={value}
+        pill={waiting ? null : confirmedText(brigade)}
+        lines={[...lines, shiftChangedText(brigade), waiting ? 'Подтверждено' : null]}
+        right={waiting ? <Waiting theme={theme} /> : null}
+      />
+      {brigade ? <ShiftMembers s={s} theme={theme} block={block} shift={shift} /> : null}
     </>
   );
 };
+
+/**
+ * Люди смены: зелёные — отметились, серые — нет или выход не подтверждён (с шильдиком); «Заявил смену» у заявившего.
+ * Подтверждающий снимает флажки у видимого состава, добавить нельзя
+ */
+const ShiftMembers = ({ s, theme, block, shift }) => {
+  const members = shiftMembers(block);
+  const selecting = shift.can.brigade && !shift.pending;
+  if (!members.length) {
+    return (
+      <View style={s.memberRow}>
+        <View style={s.rowIcon} />
+        <Text style={[s.rowTitle, s.muted]}>Нет состава</Text>
+      </View>
+    );
+  }
+  return members.map((member) => {
+    const selectable = selecting && member.checkable;
+    const on = selectable && shift.checked.includes(member.id);
+    return (
+      <Pressable
+        key={member.id}
+        style={s.memberRow}
+        onPress={selectable ? () => shift.toggle(member.id) : undefined}
+        disabled={!selectable}
+        accessibilityRole={selectable ? 'checkbox' : undefined}
+        accessibilityState={selectable ? { checked: on } : undefined}
+      >
+        {selectable ? <Check s={s} theme={theme} on={on} /> : <View style={s.rowIcon} />}
+        <View style={s.rowBody}>
+          <View style={local.line}>
+            <Text style={[s.rowTitle, local.name, { color: member.marked ? theme.success : theme.textMuted }]}>{shortName(member.name)}</Text>
+            {member.pills.map((title) => <Pill key={title} title={title} />)}
+          </View>
+          {member.marks.length ? <Text style={s.rowSub}>{member.marks.join(', ')}</Text> : null}
+        </View>
+      </Pressable>
+    );
+  });
+};
+
+/**
+ * Строка «Водитель»: «Подтвердил <ФИО>» шильдиком, «Изменено: …» или статус; у подтверждающего — флажок. value —
+ * водитель задания, warning — «Водитель не закреплён за этой машиной»
+ */
+export const DriverRow = ({ s, theme, value, warning, block, shift, border }) => {
+  const driver = block?.driver;
+  const waiting = !!shift.waiting?.driver;
+  const selectable = !!driver && shift.can.driver && !shift.pending;
+  const note = waiting ? { pill: null, text: 'Подтверждено' } : driverNote(driver);
+  return (
+    <InfoRow
+      s={s}
+      theme={theme}
+      icon="person"
+      color="#4E7A2B"
+      check={selectable ? <Check s={s} theme={theme} on={shift.driverChecked} /> : null}
+      onPress={selectable ? shift.toggleDriver : undefined}
+      accessibilityRole={selectable ? 'checkbox' : undefined}
+      accessibilityState={selectable ? { checked: shift.driverChecked } : undefined}
+      label="Водитель"
+      value={value}
+      pill={note.pill}
+      lines={[note.text, personMarks(driver).join(', ')]}
+      warning={warning}
+      right={waiting ? <Waiting theme={theme} /> : null}
+      border={border}
+    />
+  );
+};
+
+/** «Подтвердить» или неактивная «Подтвердить с 10:00»; подтверждать нечего или ждёт связи — ничего */
+export const ConfirmRow = ({ s, shift, button = shift.button }) => (button ? (
+  <View style={s.confirmRow}>
+    <DialogButton title={button.title} variant="primary" onPress={shift.confirm} disabled={button.disabled} loading={shift.busy} />
+  </View>
+) : null);
+
+/**
+ * Разделы «Смена» и «Техника» окна согласования отчёта (задача 13): те же строки, что в карточке задания; кнопка — после
+ * техники, без техники — после смены. button — своя кнопка окна (reportConfirmButton), vehicle — машина задания
+ */
+export const ReportShiftSections = ({ s, theme, block, shift, vehicle, button }) => (
+  <>
+    {block?.brigade ? (
+      <>
+        <Text style={s.sectionTitle}>Смена</Text>
+        <View style={[s.card, s.cardNoGap]}>
+          <ShiftRow s={s} theme={theme} value={block.brigade.name} block={block} shift={shift} />
+          {!block.driver ? <ConfirmRow s={s} shift={shift} button={button} /> : null}
+        </View>
+      </>
+    ) : null}
+    {block?.driver ? (
+      <>
+        <Text style={s.sectionTitle}>Техника</Text>
+        <View style={[s.card, s.cardNoGap]}>
+          {vehicle ? <InfoRow s={s} theme={theme} icon="car" color="#4E7A2B" value={vehicleName(vehicle)} /> : null}
+          <DriverRow s={s} theme={theme} border={!!vehicle} value={shortName(block.driver.name)} block={block} shift={shift} />
+          <ConfirmRow s={s} shift={shift} button={button} />
+        </View>
+      </>
+    ) : null}
+  </>
+);
+
+const local = StyleSheet.create({
+  // Шильдик — за ФИО, не помещается — на новой строке
+  line: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 4 },
+  name: { flexShrink: 1 },
+});

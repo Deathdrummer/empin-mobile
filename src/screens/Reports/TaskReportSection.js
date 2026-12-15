@@ -3,14 +3,16 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Toast from 'react-native-toast-message';
 import { Ionicons } from '@expo/vector-icons';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
+import { Pill } from '../../components/ui/Pill';
 import { reportsAPI } from '../../services/reports';
-import { checkPercent, percentText, readinessChanged, reportDecision, reportPeople, reportStatusTitle, scaleText } from '../../utils/reports';
+import { checkPercent, percentText, readinessChanged, reportCard, reportDecision, reportStatusTitle, scaleText } from '../../utils/reports';
 import { formatQuantity, formatReadiness, isOfflineError } from '../../utils/tasks';
 import { getUserFacingError } from '../../utils/userFacingError';
 
 /**
- * Отчёт и шкалы в карточке задания (п. 8.4): статус отчёта с переходом в него; процент задания и выполнение позиций;
- * готовность объекта с историей и прямым изменением по праву 15 (только при связи, с причиной)
+ * Отчёт и шкалы в карточке задания (п. 8.4): статус отчёта с переходом в него; строки отчёта плашками со значками
+ * выполнения задания, текст, «Заявил» и «Согласовал» (правки заказчика 14.12, задача 18); процент задания и выполнение
+ * позиций; готовность объекта с историей и прямым изменением по праву 15 (только при связи, с причиной)
  */
 export const TaskReportSection = ({
   s, theme, task, report, progress, online, canCreate, onOpenReport, onOpenHistory, onReadinessChanged, onReload,
@@ -19,7 +21,7 @@ export const TaskReportSection = ({
   const [busy, setBusy] = useState(false);
   // Нет отчёта — открыть, чтобы создать, может только владелец права «Заявлять отчёт» (П-ФК-10)
   const canOpen = !!report || canCreate;
-  const people = reportPeople(report);
+  const { people, panel } = reportCard(report, task.works);
 
   const saveReadiness = async () => {
     const percent = checkPercent(editing.percent);
@@ -63,10 +65,32 @@ export const TaskReportSection = ({
           </View>
           <View style={s.rowBody}>
             <Text style={s.rowTitle}>{reportStatusTitle(report?.status)}</Text>
-            {people.slice(-2).map((line) => <Text key={line} style={s.rowSub}>{line}</Text>)}
+            {people.map((line) => <Text key={line} style={s.rowSub}>{line}</Text>)}
           </View>
           {canOpen ? <Ionicons name="chevron-forward" size={18} color={theme.textMuted} /> : null}
         </Pressable>
+        {panel ? (
+          <View style={[s.assignment, s.rowBorder]}>
+            {panel.rows.map((row) => (
+              <View key={row.key} style={local.reportRow}>
+                <View style={[s.work, local.work, row.offPlan && s.workOffPlan]}>
+                  <Text style={s.workText}>{row.title}</Text>
+                </View>
+                {row.mark ? <Ionicons {...MARKS[row.mark](theme)} size={20} /> : null}
+              </View>
+            ))}
+            {panel.text || panel.submitted || panel.approved ? (
+              <View style={local.footer}>
+                {panel.text ? <Text style={[s.taskText, local.text]}>{panel.text}</Text> : null}
+                <View style={local.pills}>
+                  {panel.submitted ? <Pill title={panel.submitted} /> : null}
+                  {panel.approved ? <Pill title={panel.approved} tone="success" /> : null}
+                </View>
+              </View>
+            ) : null}
+            {panel.edited ? <Text style={[s.rowSub, local.edited]}>{panel.edited}</Text> : null}
+          </View>
+        ) : null}
       </View>
 
       {progress ? (
@@ -150,6 +174,13 @@ export const TaskReportSection = ({
   );
 };
 
+/** Значки строк согласованного отчёта: сделано всё количество задания, меньше, сверх задания */
+const MARKS = {
+  done: (theme) => ({ name: 'checkmark', color: theme.success }),
+  short: (theme) => ({ name: 'close', color: theme.danger }),
+  extra: (theme) => ({ name: 'add', color: theme.success }),
+};
+
 /** Шкала: подпись, процент и полоса — зелёная на 100 %, иначе голубая */
 const Scale = ({ s, theme, title, value, text, lines, border, chevron }) => (
   <View style={[local.scale, border && s.rowBorder]}>
@@ -167,6 +198,13 @@ const Scale = ({ s, theme, title, value, text, lines, border, chevron }) => (
 
 const local = StyleSheet.create({
   flex: { flex: 1 },
+  reportRow: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  work: { flexShrink: 1 },
+  // Текст отчёта, шильдики справа (не помещаются — ниже, справа)
+  footer: { alignSelf: 'stretch', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 6 },
+  text: { flexShrink: 1 },
+  pills: { marginLeft: 'auto', flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 6 },
+  edited: { alignSelf: 'flex-end' },
   scale: { paddingHorizontal: 14, paddingVertical: 12, gap: 6 },
   scaleHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   track: { height: 4, borderRadius: 2, overflow: 'hidden' },
