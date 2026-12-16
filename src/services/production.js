@@ -159,6 +159,25 @@ export const forgetTask = async (id) => {
   scheduleSave();
 };
 
+/**
+ * Техника и водители ERP для формы задания (п. 5.4). Без связи и при сбое сервера — последняя полученная версия
+ * с пометкой copy (п. 5.6; п. 9.1, правило 1); копии нет или сервер отказал (4xx, например отозвано право) — ошибка
+ */
+export const loadVehicles = async () => {
+  // Кэш — до запроса: ответ, пришедший после выхода из учётки, не попадёт в кэш следующего сотрудника
+  const store = await loadCache();
+  try {
+    const fleet = await productionAPI.vehicles();
+    store.fleet = fleet;
+    scheduleSave();
+    return fleet;
+  } catch (error) {
+    const status = error?.response?.status;
+    if (store.fleet && (!status || status >= 500)) return { ...store.fleet, copy: true };
+    throw error;
+  }
+};
+
 /** Выход из учётки: кэш другого сотрудника не должен остаться в памяти */
 export const resetProductionState = () => {
   clearTimeout(saveTimer);

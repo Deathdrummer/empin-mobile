@@ -4,7 +4,7 @@ import {
   checkPercent, checkRow, decisionButtons, rowPlanText, describeObjectEntry, describeReportEntry, parseNumber, reportBody, reportMark, reportMode,
   reportDecision, reportPeople, rowsFrom, validateReport, workSections, markRefused, settleRefusedQueue, outboxFailure, retryDelay,
   keepRowsInput, keepsInputOnReply, photoRemovable, queuedAfterReply, reportFields, reportPrefetchIds, reportCard, reportCardRows,
-  scaleDone, taskScaleLines, objectScaleLines,
+  scaleDone, taskScaleLines, objectScaleLines, taskScaleText, workScaleText,
 } from './reports.js';
 
 const context = {
@@ -358,6 +358,33 @@ test('шкалы: зелёная на 100 % и больше, у задания �
   assert.equal(scaleDone(100, false), false);
   assert.equal(scaleDone(99.9, true), false);
   assert.equal(scaleDone(null, true), false);
+});
+
+test('шкала задания: «предварительно» — только у отправленного; черновик и отклонённый — как без отчёта (находки 41, 42)', () => {
+  assert.equal(taskScaleText({ status: 'submitted' }, { task_percent: 80, task_percent_approved: false }), '80 % · предварительно');
+  assert.equal(taskScaleText({ status: 'draft' }, { task_percent: 0, task_percent_approved: false }), '0 %');
+  assert.equal(taskScaleText({ status: 'rejected' }, { task_percent: 0, task_percent_approved: false }), '0 %');
+  assert.equal(taskScaleText(null, { task_percent: 0, task_percent_approved: false }), '0 %');
+  assert.equal(taskScaleText({ status: 'approved' }, { task_percent: 100, task_percent_approved: true }), '100 %');
+  // Согласован без процента задания: старый сервер присылает task_percent_approved = false — всё равно без пометки
+  assert.equal(taskScaleText({ status: 'approved' }, { task_percent: 0, task_percent_approved: false }), '0 %');
+});
+
+test('позиция задания: «предварительно» — только у заявленного количества несогласованного отчёта (находка 41)', () => {
+  assert.equal(workScaleText({ quantity: 5, done: null, approved: false }, 'шт'), '0 из 5 шт');
+  assert.equal(workScaleText({ quantity: 5, done: 3, approved: false }, 'шт'), '3 из 5 шт · предварительно');
+  assert.equal(workScaleText({ quantity: 5, done: 0, approved: false }, 'шт'), '0 из 5 шт · предварительно');
+  assert.equal(workScaleText({ quantity: 5, done: 5, approved: true }, 'шт'), '5 из 5 шт');
+});
+
+test('поля процентов: правка согласованного — только согласованные, согласующий — по умолчанию заявленные (находка 42)', () => {
+  const report = (status, approved) => ({
+    status, text: '', items: [], task_percent: { declared: 80, approved }, object_percent: { declared: 60, approved: approved === null ? null : 50 },
+  });
+  const form = (next) => reportFields(next, { works: [] }).form;
+  assert.deepEqual(form({ report: report('approved', null), abilities: { correct: true } }), { text: '', taskPercent: '', objectPercent: '' });
+  assert.deepEqual(form({ report: report('approved', 70), abilities: { correct: true } }), { text: '', taskPercent: '70', objectPercent: '50' });
+  assert.deepEqual(form({ report: report('submitted', null), abilities: { approve: true } }), { text: '', taskPercent: '80', objectPercent: '60' });
 });
 
 test('под шкалой задания: «Согласовал»; «Изменено» — только правка процента задания (задача 19)', () => {

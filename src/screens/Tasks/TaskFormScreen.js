@@ -37,7 +37,6 @@ export default function TaskFormScreen({ navigation, route }) {
   const [calendarVisible, setCalendarVisible] = useState(false);
   const [foreignObject, setForeignObject] = useState(null);
   const [acknowledged, setAcknowledged] = useState([]);
-  const [error, setError] = useState(null);
   // Подтверждение изменения задания с отчётом и готовность объектов при смене объекта (П-ЗД-27, П-ЗД-29, П-ФК-42)
   const [confirm, setConfirm] = useState(null);
   // Готовность прежнего объекта в этом окне; после отказа «Готовность уже изменена» — перечитанная
@@ -64,7 +63,6 @@ export default function TaskFormScreen({ navigation, route }) {
   useEffect(() => () => {
     if (warningRef.current) Toast.show({ type: 'info', text1: warningRef.current, position: 'top' });
   }, []);
-  const failLoad = (e) => setError(isOfflineError(e) ? 'Нет связи' : getUserFacingError(e, 'Не удалось загрузить данные'));
 
   // ---- Справочники ERP: объекты, исполнители, план объекта (техника — в TaskVehicles) ----
 
@@ -224,13 +222,6 @@ export default function TaskFormScreen({ navigation, route }) {
     <SafeAreaView style={s.container} edges={['top']}>
       {header}
       <KeyboardAwareScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled" bottomOffset={24}>
-        {error ? (
-          <View style={s.notice}>
-            <Ionicons name="cloud-offline-outline" size={18} color={theme.textSecondary} />
-            <Text style={s.noticeText}>{error}</Text>
-          </View>
-        ) : null}
-
         <View style={s.card}>
           <FieldRow
             s={s}
@@ -241,7 +232,7 @@ export default function TaskFormScreen({ navigation, route }) {
             value={form.object ? `${form.object.number ? `${form.object.number} · ` : ''}${form.object.title || ''}` : null}
             hint={form.object ? objectSubtitle(form.object) : null}
             placeholder="Выберите объект"
-            onPress={() => { setError(null); setPicker('object'); }}
+            onPress={() => setPicker('object')}
           />
           <FieldRow
             s={s}
@@ -264,7 +255,7 @@ export default function TaskFormScreen({ navigation, route }) {
             value={form.executor ? executorTitle(form.executor) : null}
             hint={form.executor ? executorSubtitle(form.executor) : null}
             placeholder="Бригада или сотрудник"
-            onPress={() => { setError(null); setPicker('executor'); }}
+            onPress={() => setPicker('executor')}
           />
         </View>
 
@@ -348,8 +339,6 @@ export default function TaskFormScreen({ navigation, route }) {
           vehicles={form.vehicles}
           onChange={(vehicles) => set({ vehicles })}
           onAcknowledge={acknowledge}
-          onOpen={() => setError(null)}
-          onError={failLoad}
         />
       </KeyboardAwareScrollView>
 
@@ -462,8 +451,6 @@ const styles = (theme) => StyleSheet.create({
   save: { minWidth: 64, height: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   saveText: { fontSize: 17, fontWeight: '600', color: theme.accent },
   content: { paddingHorizontal: 16, paddingBottom: 40 },
-  notice: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', padding: 12, borderRadius: 14, backgroundColor: theme.fill, marginTop: 8 },
-  noticeText: { flex: 1, fontSize: 14, lineHeight: 19, color: theme.textSecondary },
   sectionTitle: { fontSize: 13, fontWeight: '600', color: theme.textSecondary, marginTop: 22, marginBottom: 8, marginLeft: 4 },
   sectionHint: { fontSize: 13, color: theme.textMuted, marginTop: 8, marginHorizontal: 4, lineHeight: 18 },
   card: { backgroundColor: theme.surface, borderRadius: 14, overflow: 'hidden', marginTop: 12 },

@@ -120,6 +120,8 @@ export default function TaskScreen({ navigation, route }) {
     staffId: me?.staff?.id,
     serverNowIso: me?.time?.now,
     onChanged: (block) => { setAttendance(block); emitTasksChanged([block.date]); },
+    // Не принято, в том числе частично, — карточка заново: видно, что применилось и кто изменил; значки календаря — тоже
+    onRefused: () => { load(); if (attendance?.date) emitTasksChanged([attendance.date]); },
   });
 
   const offline = state === 'offline';

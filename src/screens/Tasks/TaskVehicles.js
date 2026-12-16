@@ -1,33 +1,50 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { productionAPI } from '../../services/production';
+import { loadVehicles } from '../../services/production';
 import { useAfterModalClose } from '../../hooks/useAfterModalClose';
 import { driverForVehicle, isDriverAssigned, shortName, vehicleSections, vehicleTitle } from '../../utils/tasks';
 import { FieldRow } from './FieldRow';
 import { PickerSheet } from './PickerSheet';
+import { loadError } from './pickers';
 
 /**
  * Техника в форме задания (правки 14.12, задача 15): на каждую машину «Машина», «Водитель» и «Убрать технику», после
  * них — «Добавить технику». vehicles — машины формы с водителями, onChange — новый список; onAcknowledge — код
  * предупреждения сервера, которое пользователь уже видел в форме. Справочник техники и водителей ERP грузится при
- * первом выборе: onOpen — выбор открыт, onError — справочник не загрузился. Стили s — формы
+ * первом выборе; без связи и при сбое сервера — последняя полученная копия (п. 5.6), она и пустой справочник при
+ * следующем выборе запрашиваются снова; копии нет — причина в шторке, как у «Объект» и «Исполнитель». Стили s — формы
  */
-export const TaskVehicles = ({ s, theme, vehicles, onChange, onAcknowledge, onOpen, onError }) => {
+export const TaskVehicles = ({ s, theme, vehicles, onChange, onAcknowledge }) => {
   const [fleet, setFleet] = useState(null);
+  const [error, setError] = useState(null);
   const [picker, setPicker] = useState(null);
   // Номер машины, для которой открыт выбор; null — новая
   const [slot, setSlot] = useState(null);
   // Следующая шторка — после закрытия предыдущей: на iOS иначе она не появится
   const { closeThen, onDismiss } = useAfterModalClose();
   const chosen = slot === null ? null : vehicles[slot] ?? null;
+  // Номер последнего запроса справочника: ответ прежнего, пришедший позже, не заменяет свежий
+  const request = useRef(0);
 
   const open = (kind, index) => {
-    onOpen();
     setSlot(index);
     setPicker(kind);
-    if (fleet) return;
-    productionAPI.vehicles().then(setFleet).catch(onError);
+    // Полученный в этой форме с сервера не перечитывается; копия с телефона, пустой и после ошибки — снова
+    if (fleet?.vehicles?.length && !fleet.copy) return;
+    // Копия остаётся на экране, пока идёт запрос; иначе — индикатор
+    if (!fleet?.copy) setFleet(null);
+    setError(null);
+    const mine = ++request.current;
+    loadVehicles()
+      .then((next) => {
+        if (mine === request.current) setFleet(next);
+      })
+      .catch((e) => {
+        if (mine !== request.current) return;
+        setFleet({ vehicles: [], drivers: [] });
+        setError(loadError(e));
+      });
   };
 
   const put = (index, vehicle) => {
@@ -135,7 +152,7 @@ export const TaskVehicles = ({ s, theme, vehicles, onChange, onAcknowledge, onOp
         sections={vehicleItems}
         loading={!fleet}
         searchPlaceholder="Название или номер"
-        emptyText="Нет доступной техники"
+        emptyText={error || 'Нет доступной техники'}
         onSelect={pickVehicle}
         onClose={() => setPicker(null)}
         onDismiss={onDismiss}

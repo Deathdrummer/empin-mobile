@@ -6,9 +6,10 @@ import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import { Pill } from '../../components/ui/Pill';
 import { reportsAPI } from '../../services/reports';
 import {
-  checkPercent, objectScaleLines, percentText, readinessChanged, reportCard, reportStatusTitle, scaleDone, scaleText, taskScaleLines,
+  checkPercent, objectScaleLines, percentText, readinessChanged, reportCard, reportStatusTitle, scaleDone, taskScaleLines, taskScaleText,
+  workScaleText,
 } from '../../utils/reports';
-import { formatQuantity, formatReadiness, isOfflineError } from '../../utils/tasks';
+import { formatReadiness, isOfflineError } from '../../utils/tasks';
 import { getUserFacingError } from '../../utils/userFacingError';
 
 /**
@@ -106,7 +107,7 @@ export const TaskReportSection = ({
               title="Задание"
               value={progress.task_percent}
               done={scaleDone(progress.task_percent, progress.task_percent_approved)}
-              text={scaleText(progress.task_percent, progress.task_percent_approved || !report)}
+              text={taskScaleText(report, progress)}
               lines={taskScaleLines(report, progress)}
             />
             {(progress.works || []).map((work) => {
@@ -114,7 +115,7 @@ export const TaskReportSection = ({
               return (
                 <View key={work.work_type_id} style={[s.row, s.rowBorder]}>
                   <Text style={[s.rowSub, local.flex]}>{name?.name || 'Вид работ'}</Text>
-                  <Text style={s.rowSub}>{`${formatQuantity(work.done ?? 0, null)} из ${formatQuantity(work.quantity, name?.unit)}${work.approved ? '' : ' · предварительно'}`}</Text>
+                  <Text style={s.rowSub}>{workScaleText(work, name?.unit)}</Text>
                 </View>
               );
             })}

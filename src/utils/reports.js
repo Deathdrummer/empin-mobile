@@ -81,7 +81,9 @@ export const reportFields = (next, task, queued) => {
       form: { text: body.text || '', taskPercent: percentText(body.task_percent), objectPercent: percentText(body.object_percent) },
     };
   }
-  const pick = (percent) => (mode === 'approve' || mode === 'correct' ? percent?.approved ?? percent?.declared : percent?.declared);
+  // Согласующий — по умолчанию заявленное; правка согласованного — только согласованное: пустое не заменяется
+  // заявленным (находка 42)
+  const pick = (percent) => (mode === 'approve' ? percent?.approved ?? percent?.declared : mode === 'correct' ? percent?.approved : percent?.declared);
   return {
     rows: base,
     form: {
@@ -374,6 +376,15 @@ export const scaleText = (value, approved) => {
   const text = formatReadiness(value ?? 0) || '0 %';
   return approved ? text : `${text} · предварительно`;
 };
+
+/**
+ * Процент задания под шкалой: «· предварительно» — только у отправленного отчёта (П-ФК-30); черновик и отклонённый на
+ * шкалу не влияют; согласованный без процента — 0 % (находка 42)
+ */
+export const taskScaleText = (report, progress) => scaleText(progress?.task_percent, !!progress?.task_percent_approved || report?.status !== 'submitted');
+
+/** Позиция задания: пометка — только у заявленного количества (в том числе 0) несогласованного отчёта */
+export const workScaleText = (work, unit) => `${formatQuantity(work.done ?? 0, null)} из ${formatQuantity(work.quantity, unit)}${!work.approved && work.done !== null && work.done !== undefined ? ' · предварительно' : ''}`;
 
 /** Шкала зелёная: 100 % и больше, у задания — только согласованные (правки 14.12, задача 19) */
 export const scaleDone = (value, approved) => !!approved && Number(value) >= 100;

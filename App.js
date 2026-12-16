@@ -148,7 +148,7 @@ export default function App() {
       await Promise.allSettled([
         disconnectPusher(),
         disableIosVoip(),
-        AsyncStorage.multiRemove(['token', 'user', 'permissions', TOKEN_SERVER_STORAGE_KEY, '@pendingCall', DRAFTS_STORAGE_KEY, START_SCREEN_STORAGE_KEY, PRODUCTION_CACHE_KEY, CHAT_FOLDERS_STORAGE_KEY]),
+        AsyncStorage.multiRemove(['token', 'user', 'permissions', TOKEN_SERVER_STORAGE_KEY, '@pendingCall', DRAFTS_STORAGE_KEY, START_SCREEN_STORAGE_KEY, CHAT_FOLDERS_STORAGE_KEY]),
         // Неотправленные ответы из уведомлений не должны уйти от имени следующего пользователя
         clearPendingReplies(),
         // Неотправленная переписка заданий не должна уйти от имени следующего сотрудника
@@ -158,8 +158,9 @@ export default function App() {
         clearReportsState(),
       ]);
       clearDrafts();
-      // Задания и права прежнего сотрудника не должны остаться в памяти
+      // Задания и права прежнего сотрудника не должны остаться в памяти, а отложенное сохранение — записать их снова
       resetProductionState();
+      await AsyncStorage.removeItem(PRODUCTION_CACHE_KEY).catch(() => {});
       // Следующий пользователь на этом телефоне начинает с табеля
       setStartRoute('Timesheet');
       setIsLoggedIn(false);

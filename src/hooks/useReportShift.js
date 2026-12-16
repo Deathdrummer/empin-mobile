@@ -51,7 +51,8 @@ export const useReportShift = ({ taskId, staffId, serverNowIso, enabled }) => {
       setLoaded((prev) => ({ card: { ...prev.card, attendance: next }, fresh: true, ready: true }));
       emitTasksChanged([next.date]);
     },
-    onRefused: reload,
+    // Частично применённое (смена засчитана, водитель нет) — значки календаря тоже
+    onRefused: () => { reload(); if (block?.date) emitTasksChanged([block.date]); },
   });
 
   useFocusEffect(useCallback(() => { if (enabledRef.current) reload(); }, [reload]));

@@ -15,7 +15,7 @@ export const objectSubtitle = (object) => [
   formatReadiness(object.readiness),
 ].filter(Boolean).join(' · ');
 
-const loadError = (error) => (isOfflineError(error)
+export const loadError = (error) => (isOfflineError(error)
   ? 'Нет связи'
   : getUserFacingError(error, 'Не удалось загрузить список'));
 
