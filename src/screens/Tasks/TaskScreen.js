@@ -23,11 +23,12 @@ import { PickerSheet } from './PickerSheet';
 import { InfoRow } from './InfoRow';
 import { ConfirmRow, ShiftRow, VehicleRows } from './AttendanceBlock';
 import { TaskReportSection } from '../Reports/TaskReportSection';
+import { ObjectChatPreview } from './ObjectChatPreview';
 
 /**
  * Карточка задания (п. 6.4; правки заказчика 14.12.2026) — шторка, закрывается свайпом вниз: объект, день, начальник
  * участка, смена бригады с людьми или ответственный, машины с водителями и подтверждением выхода, содержание с видами
- * работ, отчёт и шкалы, участники (право 7), история
+ * работ, отчёт и шкалы, последние сообщения чата объекта, участники (право 7), история
  */
 export default function TaskScreen({ navigation, route }) {
   const { taskId, task: preview } = route.params || {};
@@ -308,9 +309,14 @@ export default function TaskScreen({ navigation, route }) {
           canCreate={hasRight(me, RIGHT.REPORT_SUBMIT)}
           onOpenReport={() => navigation.navigate('Report', { task })}
           onOpenHistory={() => navigation.navigate('ObjectHistory', { task })}
-          onReadinessChanged={(value) => { setProgress((p) => ({ ...p, readiness: value })); emitTasksChanged([task.date]); }}
+          onReadinessChanged={(value) => { setProgress((p) => ({ ...p, readiness: value })); emitTasksChanged([task.date]); load(); }}
           onReload={load}
         />
+
+        {/* Задание удалено или доступа нет — без чата объекта (задача 24) */}
+        {state !== 'gone' && object?.id ? (
+          <ObjectChatPreview key={object.id} s={s} theme={theme} object={object} myStaffId={me?.staff?.id} />
+        ) : null}
 
         {invites !== null ? (
           <>

@@ -4,6 +4,7 @@ import {
   checkPercent, checkRow, decisionButtons, rowPlanText, describeObjectEntry, describeReportEntry, parseNumber, reportBody, reportMark, reportMode,
   reportDecision, reportPeople, rowsFrom, validateReport, workSections, markRefused, settleRefusedQueue, outboxFailure, retryDelay,
   keepRowsInput, keepsInputOnReply, photoRemovable, queuedAfterReply, reportFields, reportPrefetchIds, reportCard, reportCardRows,
+  scaleDone, taskScaleLines, objectScaleLines,
 } from './reports.js';
 
 const context = {
@@ -102,7 +103,7 @@ test('шапка: кто создал, заявил, согласовал, из�
   assert.deepEqual(reportPeople(null), []);
 });
 
-test('под шкалой задания: кто согласовал и кто изменил; без решения и при отклонении — пусто', () => {
+test('шапка отчёта: кто согласовал и кто изменил (любая правка); без решения и при отклонении — пусто', () => {
   const decided = { decided_by: { name: 'Сидоров Сидор' }, decided_at: '2026-11-18T10:05:00' };
   assert.deepEqual(reportDecision({ status: 'approved', ...decided }), ['Согласовал: Сидоров С., 18.11 10:05']);
   assert.deepEqual(reportDecision({ status: 'approved', ...decided, edited_by: { name: 'Петров Пётр' }, edited_at: null }),
@@ -347,4 +348,50 @@ test('блок «Отчёт» в карточке: старый сервер —
   assert.deepEqual(reportCard({ ...old, items: [], text: null }, taskWorks), { people: [], panel: null });
   assert.deepEqual(reportCard({ ...old, status: 'draft', items: [], text: null }, taskWorks), { people: ['Создал: Петров П.'], panel: null });
   assert.deepEqual(reportCard(null, taskWorks), { people: [], panel: null });
+});
+
+test('шкалы: зелёная на 100 % и больше, у задания — только согласованные (правки 14.12, задача 19)', () => {
+  assert.equal(scaleDone(100, true), true);
+  assert.equal(scaleDone('100.00', true), true);
+  assert.equal(scaleDone(120, true), true);
+  // Предварительные 100 % — голубая
+  assert.equal(scaleDone(100, false), false);
+  assert.equal(scaleDone(99.9, true), false);
+  assert.equal(scaleDone(null, true), false);
+});
+
+test('под шкалой задания: «Согласовал»; «Изменено» — только правка процента задания (задача 19)', () => {
+  const decided = { decided_by: { name: 'Руденко Роман' }, decided_at: '2026-12-15T18:05:00' };
+  const percentEdited = { task_percent_edited_by: { id: 7, name: 'Петров Пётр Петрович' }, task_percent_edited_at: '2026-12-13T17:15:00' };
+  assert.deepEqual(taskScaleLines({ status: 'approved', ...decided }, { task_percent_edited_by: null, task_percent_edited_at: null }),
+    ['Согласовал: Руденко Р., 15.12 18:05']);
+  // Правка фото, текста или строк согласованного отчёта — только в блоке «Отчёт»
+  const edited = { status: 'approved', ...decided, edited_by: { name: 'Админов Админ' }, edited_at: '2026-12-16T09:10:00' };
+  assert.deepEqual(taskScaleLines(edited, { task_percent_edited_by: null, task_percent_edited_at: null }), ['Согласовал: Руденко Р., 15.12 18:05']);
+  assert.deepEqual(taskScaleLines(edited, percentEdited), ['Согласовал: Руденко Р., 15.12 18:05', 'Изменено: Петров П. П., 13.12 17:15']);
+  // Автор правки удалён — только время
+  assert.deepEqual(taskScaleLines(edited, { task_percent_edited_by: null, task_percent_edited_at: '2026-12-13T17:15:00' }),
+    ['Согласовал: Руденко Р., 15.12 18:05', 'Изменено: 13.12 17:15']);
+  // Старый сервер: полей нет — без «Изменено»
+  assert.deepEqual(taskScaleLines(edited, { task_percent: 100, task_percent_approved: true }), ['Согласовал: Руденко Р., 15.12 18:05']);
+  assert.deepEqual(taskScaleLines({ status: 'submitted', ...decided }, {}), []);
+  assert.deepEqual(taskScaleLines(null, null), []);
+});
+
+test('под шкалой объекта: предварительно, «Согласовал», «Изменено» — сотрудник, ERP, удалённый автор (задача 19)', () => {
+  const none = { readiness_approved_by: null, readiness_approved_at: null, readiness_changed_by: null, readiness_changed_at: null };
+  const approved = { ...none, readiness_approved_by: { id: 3, name: 'Руденко Роман' }, readiness_approved_at: '2026-12-15T18:05:00' };
+  // Старый сервер — только предварительная готовность, как раньше
+  assert.deepEqual(objectScaleLines({ readiness: 40, readiness_declared: 55 }), ['55 % · предварительно']);
+  assert.deepEqual(objectScaleLines({ readiness: 40, readiness_declared: null }), []);
+  assert.deepEqual(objectScaleLines({ readiness: null, readiness_declared: null, ...none }), []);
+  assert.deepEqual(objectScaleLines({ readiness: 60, readiness_declared: 70, ...approved }), ['70 % · предварительно', 'Согласовал: Руденко Р., 15.12 18:05']);
+  assert.deepEqual(objectScaleLines({ readiness: 65, readiness_declared: null, ...approved, readiness_changed_by: { id: 5, name: 'Петров Пётр' }, readiness_changed_at: '2026-12-16T09:10:00' }),
+    ['Согласовал: Руденко Р., 15.12 18:05', 'Изменено: Петров П., 16.12 09:10']);
+  // Из ERP без сотрудника
+  assert.deepEqual(objectScaleLines({ readiness: 65, readiness_declared: null, ...none, readiness_changed_by: { id: null, name: 'ERP' }, readiness_changed_at: '2026-12-16T09:10:00' }),
+    ['Изменено: ERP, 16.12 09:10']);
+  // Автор удалён — только время
+  assert.deepEqual(objectScaleLines({ readiness: 65, readiness_declared: null, ...none, readiness_changed_at: '2026-12-16T09:10:00' }), ['Изменено: 16.12 09:10']);
+  assert.deepEqual(objectScaleLines({ readiness: 60, readiness_declared: null, ...none, readiness_approved_at: '2026-12-15T18:05:00' }), ['Согласовал: 15.12 18:05']);
 });

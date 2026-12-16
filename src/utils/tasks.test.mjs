@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addDays, buildTaskPayload, canCreateOn, catalogWorkSections, currentToday, dayRange, daysBetween, describeHistoryEntry, driverForVehicle, filtersKey,
+  addDays, buildTaskPayload, canCreateOn, catalogWorkSections, chatCount, currentToday, dayRange, daysBetween, describeHistoryEntry, driverForVehicle, filtersKey,
   filtersToParams, filterTags, formatDay, formatQuantity, formFromTask, isDriverAssigned, isOfflineError, nearDayLabel,
   relativeDayLabel, shortName, taskOfChatEvent, taskVehicles, unseenWarnings, validateForm, vehicleName, vehicleSections, vehicleWithDriver, workTitle,
 } from './tasks.js';
@@ -158,6 +158,14 @@ test('машины задания: новое поле, без него — пр
   assert.deepEqual(taskVehicles(null), []);
   assert.deepEqual(formFromTask(withVehicles).vehicles, [crane, kamaz]);
   assert.deepEqual(formFromTask(null, '2026-11-18').vehicles, []);
+});
+
+test('счётчик чата объекта на карточке плана: новое поле, без него — прежний comments_count (старый сервер), нет обоих — 0', () => {
+  assert.equal(chatCount({ object_comments_count: 12, comments_count: 3 }), 12);
+  assert.equal(chatCount({ object_comments_count: 0, comments_count: 3 }), 0);
+  assert.equal(chatCount({ comments_count: 3 }), 3);
+  assert.equal(chatCount({}), 0);
+  assert.equal(chatCount(null), 0);
 });
 
 test('форма: обязательные объект, дата и исполнитель; количества числом', () => {

@@ -12,7 +12,6 @@ import {
   productionAPI, refreshMe, saveDays, setCopiedTask, subscribeAccessChanged, subscribeTasksChanged, useCopiedTask, useNotifications,
   useProductionMe, useToday,
 } from '../../services/production';
-import { messengerAPI } from '../../services/api';
 import { flushTaskChat } from '../../services/taskChat';
 import { getUserFacingError } from '../../utils/userFacingError';
 import {
@@ -23,6 +22,7 @@ import { daysAround, failedDays, reloadAfterChange, savedOnFailure } from '../..
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import { DayCard } from './components/DayCard';
 import { ShiftCard } from '../Tasks/ShiftCard';
+import { openObjectChat } from '../Tasks/objectChat';
 import { flushAttendance, serverNow } from '../../services/attendance';
 import { BADGE_FROM, untilOrgTime } from '../../utils/attendance';
 import { flushReports, loadDueReports, prefetchReportScreens, useDueReports } from '../../services/reports';
@@ -315,19 +315,7 @@ function PlanScreenContent() {
   const addTask = useCallback((date) => navigation.navigate('TaskForm', { date }), [navigation]);
   const editTask = useCallback((task) => navigation.navigate('TaskForm', { task }), [navigation]);
 
-  const openObjectChat = async (task) => {
-    try {
-      const data = await messengerAPI.openObjectChat(task.object.id);
-      navigation.navigate('Chat', { chatType: 'object', chatId: data.chat_id, title: objectTitle(task.object) });
-    } catch (error) {
-      Toast.show({
-        type: 'error',
-        text1: 'Не удалось открыть чат',
-        text2: isOfflineError(error) ? 'Нет связи' : getUserFacingError(error, 'Попробуйте ещё раз.'),
-        position: 'top',
-      });
-    }
-  };
+  const openChat = (task) => openObjectChat(navigation, task.object);
 
   // Вставка переносит только объект и исполнителя (П-ЗД-04) — сразу открываем новое задание, чтобы дописать остальное
   const paste = async (date) => {
@@ -429,7 +417,7 @@ function PlanScreenContent() {
       onAddTask={addTask}
       onPaste={paste}
       onOpenTask={openTask}
-      onOpenChat={openObjectChat}
+      onOpenChat={openChat}
       onEditTask={editTask}
       onCopyTask={setCopiedTask}
       onDeleteTask={setDeleting}

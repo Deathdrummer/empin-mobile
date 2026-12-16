@@ -7,7 +7,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { CommentsIcon } from './CommentsIcon';
 import { ContractContextMenu } from './ContractContextMenu';
 import { useTheme, useThemedStyles } from '../../../theme';
-import { shortName, taskVehicles, vehicleName, workTitle } from '../../../utils/tasks';
+import { chatCount, shortName, taskVehicles, vehicleName, workTitle } from '../../../utils/tasks';
 import { reportMark } from '../../../utils/reports';
 
 const MENU_ITEM_HEIGHT = 50;
@@ -28,6 +28,8 @@ export const ContractCard = ({ task, onOpenTask, onOpenChat, onEditTask, onCopyT
   // Отметка отчёта (FR9-026) и «нет отчёта» у прошедшего задания (П-ЗД-37)
   const mark = reportMark(task.report);
   const markColor = mark ? { danger: theme.danger, accent: theme.accentText, success: theme.success, muted: theme.textSecondary }[mark.tone] : null;
+  // Сообщения чата объекта, которые человек увидит, открыв чат (задача 24)
+  const chats = chatCount(task);
 
   const [menuVisible, setMenuVisible] = useState(false);
   const [menuTop, setMenuTop] = useState(0);
@@ -85,9 +87,9 @@ export const ContractCard = ({ task, onOpenTask, onOpenChat, onEditTask, onCopyT
             <View style={styles.col1}>
               {/* Номер — одной строкой: длинный уменьшается, а не переносится */}
               <Text style={styles.contractNumber} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>{object.number || '—'}</Text>
-              {task.comments_count > 0 ? (
-                <Pressable onPress={() => onOpenChat(task)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Чат объекта, сообщений: ${task.comments_count}`}>
-                  <CommentsIcon count={task.comments_count} />
+              {chats > 0 ? (
+                <Pressable onPress={() => onOpenChat(task)} hitSlop={10} accessibilityRole="button" accessibilityLabel={`Чат объекта, сообщений: ${chats}`}>
+                  <CommentsIcon count={chats} />
                 </Pressable>
               ) : null}
               {/* Есть неподтверждённый выход (П-ЗД-44) */}

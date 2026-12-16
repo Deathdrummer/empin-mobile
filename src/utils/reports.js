@@ -257,16 +257,20 @@ export const workSections = (context, catalog, rows, canOffPlan) => {
   return sections.filter((section) => section.data.length);
 };
 
+/**
+ * «Согласовал: Сидоров С., 18.11 10:05»: без времени — только ФИО, автор удалён — только время; нет ни того, ни
+ * другого — null
+ */
 const signed = (title, person, iso) => {
-  const date = iso ? new Date(iso) : null;
-  if (!date || Number.isNaN(date.getTime())) return `${title}: ${shortName(person.name)}`;
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${title}: ${shortName(person.name)}, ${pad(date.getDate())}.${pad(date.getMonth() + 1)} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const parts = [shortName(person?.name), formatStamp(iso)].filter(Boolean);
+  return parts.length ? `${title}: ${parts.join(', ')}` : null;
 };
 
-/** Кто согласовал отчёт и кто потом изменил — под шкалой задания */
+const approvedBy = (report) => report?.status === 'approved' && report.decided_by && signed('Согласовал', report.decided_by, report.decided_at);
+
+/** Кто согласовал отчёт и кто потом изменил (любая правка согласованного) — в шапке отчёта */
 export const reportDecision = (report) => [
-  report?.status === 'approved' && report.decided_by && signed('Согласовал', report.decided_by, report.decided_at),
+  approvedBy(report),
   report?.edited_by && signed('Изменено', report.edited_by, report.edited_at),
 ].filter(Boolean);
 
@@ -370,6 +374,28 @@ export const scaleText = (value, approved) => {
   const text = formatReadiness(value ?? 0) || '0 %';
   return approved ? text : `${text} · предварительно`;
 };
+
+/** Шкала зелёная: 100 % и больше, у задания — только согласованные (правки 14.12, задача 19) */
+export const scaleDone = (value, approved) => !!approved && Number(value) >= 100;
+
+/**
+ * Под шкалой задания: кто согласовал отчёт; «Изменено» — только правка процента задания в согласованном отчёте
+ * (правка фото, текста, строк видна в блоке «Отчёт»). Старый сервер (полей нет) — без «Изменено»
+ */
+export const taskScaleLines = (report, progress) => [
+  approvedBy(report),
+  signed('Изменено', progress?.task_percent_edited_by, progress?.task_percent_edited_at),
+].filter(Boolean);
+
+/**
+ * Под шкалой объекта: предварительная готовность (П-ФК-30); последнее согласование отчёта, изменившее готовность, и
+ * изменение после него — ФИО, «ERP» или, если автор удалён, только время. Старый сервер — только предварительная
+ */
+export const objectScaleLines = (progress) => [
+  progress?.readiness_declared !== null && progress?.readiness_declared !== undefined && `${formatReadiness(progress.readiness_declared)} · предварительно`,
+  signed('Согласовал', progress?.readiness_approved_by, progress?.readiness_approved_at),
+  signed('Изменено', progress?.readiness_changed_by, progress?.readiness_changed_at),
+].filter(Boolean);
 
 const ACTIONS = {
   created: 'Создание отчёта',

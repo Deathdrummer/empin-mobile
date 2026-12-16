@@ -5,14 +5,17 @@ import { Ionicons } from '@expo/vector-icons';
 import { Dialog, DialogButton } from '../../components/ui/Dialog';
 import { Pill } from '../../components/ui/Pill';
 import { reportsAPI } from '../../services/reports';
-import { checkPercent, percentText, readinessChanged, reportCard, reportDecision, reportStatusTitle, scaleText } from '../../utils/reports';
+import {
+  checkPercent, objectScaleLines, percentText, readinessChanged, reportCard, reportStatusTitle, scaleDone, scaleText, taskScaleLines,
+} from '../../utils/reports';
 import { formatQuantity, formatReadiness, isOfflineError } from '../../utils/tasks';
 import { getUserFacingError } from '../../utils/userFacingError';
 
 /**
  * Отчёт и шкалы в карточке задания (п. 8.4): статус отчёта с переходом в него; строки отчёта плашками со значками
  * выполнения задания, текст, «Заявил» и «Согласовал» (правки заказчика 14.12, задача 18); процент задания и выполнение
- * позиций; готовность объекта с историей и прямым изменением по праву 15 (только при связи, с причиной)
+ * позиций; готовность объекта с историей и прямым изменением по праву 15 (только при связи, с причиной); под шкалами —
+ * кто согласовал и кто изменил (задача 19)
  */
 export const TaskReportSection = ({
   s, theme, task, report, progress, online, canCreate, onOpenReport, onOpenHistory, onReadinessChanged, onReload,
@@ -102,8 +105,9 @@ export const TaskReportSection = ({
               theme={theme}
               title="Задание"
               value={progress.task_percent}
+              done={scaleDone(progress.task_percent, progress.task_percent_approved)}
               text={scaleText(progress.task_percent, progress.task_percent_approved || !report)}
-              lines={reportDecision(report)}
+              lines={taskScaleLines(report, progress)}
             />
             {(progress.works || []).map((work) => {
               const name = (task.works || []).find((w) => Number(w.work_type_id) === Number(work.work_type_id));
@@ -121,8 +125,9 @@ export const TaskReportSection = ({
                 border
                 title="Объект"
                 value={progress.readiness ?? 0}
+                done={scaleDone(progress.readiness, true)}
                 text={progress.readiness === null || progress.readiness === undefined ? 'Не задана' : formatReadiness(progress.readiness)}
-                lines={progress.readiness_declared !== null && progress.readiness_declared !== undefined ? [`${formatReadiness(progress.readiness_declared)} · предварительно`] : []}
+                lines={objectScaleLines(progress)}
                 chevron
               />
             </Pressable>
@@ -181,8 +186,8 @@ const MARKS = {
   extra: (theme) => ({ name: 'add', color: theme.success }),
 };
 
-/** Шкала: подпись, процент и полоса — зелёная на 100 %, иначе голубая */
-const Scale = ({ s, theme, title, value, text, lines, border, chevron }) => (
+/** Шкала: подпись, процент, полоса — зелёная, если выполнено (scaleDone), иначе голубая; под ней — строки подписей */
+const Scale = ({ s, theme, title, value, done, text, lines, border, chevron }) => (
   <View style={[local.scale, border && s.rowBorder]}>
     <View style={local.scaleHead}>
       <Text style={[s.rowTitle, local.flex]}>{title}</Text>
@@ -190,7 +195,7 @@ const Scale = ({ s, theme, title, value, text, lines, border, chevron }) => (
       {chevron ? <Ionicons name="chevron-forward" size={18} color={theme.textMuted} /> : null}
     </View>
     <View style={[local.track, { backgroundColor: theme.fill }]}>
-      <View style={[local.bar, { width: `${Math.max(0, Math.min(100, Number(value) || 0))}%`, backgroundColor: Number(value) >= 100 ? theme.success : '#1F7FA8' }]} />
+      <View style={[local.bar, { width: `${Math.max(0, Math.min(100, Number(value) || 0))}%`, backgroundColor: done ? theme.success : '#1F7FA8' }]} />
     </View>
     {lines.map((line) => <Text key={line} style={s.rowSub}>{line}</Text>)}
   </View>

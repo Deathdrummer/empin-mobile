@@ -171,6 +171,12 @@ export const taskVehicles = (task) => {
   return task?.vehicle ? [{ ...task.vehicle, driver: task.driver ?? null }] : [];
 };
 
+/**
+ * Счётчик чата объекта на карточке плана (правки 14.12, задача 24): сколько сообщений человек увидит, открыв чат.
+ * Старый сервер — сообщения этого задания
+ */
+export const chatCount = (task) => task?.object_comments_count ?? task?.comments_count ?? 0;
+
 export const plural = (count, one, few, many) => {
   const n = Math.abs(Number(count) || 0) % 100;
   const n1 = n % 10;

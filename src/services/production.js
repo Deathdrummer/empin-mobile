@@ -102,6 +102,7 @@ const scheduleSave = () => {
     prune(cache.days, MAX_DAYS);
     prune(cache.tasks, MAX_TASKS);
     prune(cache.chats || {}, MAX_TASKS);
+    prune(cache.objectChats || {}, MAX_TASKS);
     AsyncStorage.setItem(PRODUCTION_CACHE_KEY, JSON.stringify(cache)).catch(() => {});
   }, 500);
 };
@@ -137,6 +138,16 @@ export const saveChat = async (taskId, items) => {
   const store = await loadCache();
   store.chats = store.chats || {};
   store.chats[String(taskId)] = { items, savedAt: Date.now() };
+  scheduleSave();
+};
+
+/** Последние сообщения чата объекта в шторке задания (задача 24): { chatId, page } — для показа без связи */
+export const cachedObjectChat = async (objectId) => ((await loadCache()).objectChats || {})[String(objectId)] || null;
+
+export const saveObjectChat = async (objectId, chat) => {
+  const store = await loadCache();
+  store.objectChats = store.objectChats || {};
+  store.objectChats[String(objectId)] = { ...chat, savedAt: Date.now() };
   scheduleSave();
 };
 
