@@ -16,7 +16,7 @@ import {
  * не рвётся, когда сообщение уходит из ленты при прокрутке, при переходе к сообщению и при уходе из чата.
  * Пузырь голосового и полоска плеера только показывают состояние отсюда.
  * Трек: { key, chatId, chatType, chatTitle, messageId, uri, author, createdAt, duration }.
- * Плеер табеля (свой, с ползунком) и видео сюда не входят, но звучат по очереди с ним.
+ * Видео сюда не входит.
  */
 // Позиция обновляется 10 раз в секунду — прогресс по волне идёт плавно
 const UPDATE_MS = 100;
@@ -37,8 +37,6 @@ let pendingSeek = null;
 let playToken = 0;
 const listeners = new Set();
 const playlists = new Map();
-// Плеер вне общего (голосовые табеля): одновременно звучит что-то одно
-let external = null;
 // iPhone: аудиосессия отпускается чуть позже паузы — сразу следом могут включить снова
 const RELEASE_SESSION_MS = 100;
 let releaseTimer = null;
@@ -135,22 +133,6 @@ const ensurePlayer = (uri) => {
   return player;
 };
 
-const pauseExternal = () => {
-  try {
-    if (external?.player?.playing) external.player.pause();
-  } catch {
-    // Плеер табеля уже освобождён (экран закрыт)
-  }
-};
-
-const externalPlaying = () => {
-  try {
-    return Boolean(external?.player?.playing);
-  } catch {
-    return false;
-  }
-};
-
 const cancelSessionRelease = () => {
   clearTimeout(releaseTimer);
   releaseTimer = null;
@@ -172,7 +154,7 @@ export const isVoiceRecording = () => anyRecording(recorders);
 
 /**
  * iPhone: отпустить аудиосессию после паузы, конца или «✕» (музыка других приложений продолжается), если за
- * это время ничего не включили. Плеер табеля зовёт то же после своей паузы
+ * это время ничего не включили
  */
 export const releaseAudioSession = () => {
   if (Platform.OS !== 'ios') return;
@@ -183,7 +165,6 @@ export const releaseAudioSession = () => {
       os: Platform.OS,
       inCall: isCallAudioActive(),
       voicePlaying: Boolean(state.playing || (player && playerPlaying())),
-      externalPlaying: externalPlaying(),
       recording: isVoiceRecording(),
     });
     if (free) setIsAudioActiveAsync(false).catch(() => {});
@@ -241,7 +222,6 @@ export const playVoice = async (track, from) => {
   const full = playlistOf(track).find((item) => item.key === track.key) ?? track;
   const token = ++playToken;
   cancelSessionRelease();
-  pauseExternal();
   const fresh = loadedKey !== full.key;
   try {
     if (fresh) {
@@ -293,7 +273,6 @@ export const pauseVoice = () => {
   // Сессия остаётся включённой: следом её берёт запись или видео
   cancelSessionRelease();
   pausePlayer();
-  pauseExternal();
 };
 
 export const seekVoice = (seconds) => {
@@ -396,31 +375,11 @@ export const stopVoiceOf = (messageIds, chatId = null) => {
   else if (stepFlags() !== before) set({});
 };
 
-/**
- * Плеер табеля включился — общий на паузу, и наоборот (как прежний AudioPlayerContext).
- * Повторная регистрация того же id ничего не останавливает.
- */
-export const registerExternalPlayer = (externalPlayer, id) => {
-  cancelSessionRelease();
-  if (external && external.id !== id) {
-    try {
-      external.player.pause();
-    } catch {}
-  }
-  external = { player: externalPlayer, id };
-  pausePlayer();
-};
-
-export const unregisterExternalPlayer = (id) => {
-  if (external?.id === id) external = null;
-};
-
 // Начался звонок — играющее голосовое на паузу сразу (до ответа): иначе оно звучало бы поверх разговора,
 // а пауза уже во время разговора на iOS выключила бы общую аудиосессию вместе со звуком звонка
 onCallAudioChange((active) => {
   if (!active) return;
   if (player && (player.playing || state.playing)) pausePlayer();
-  pauseExternal();
 });
 
 // Новая скорость (здесь, на другом устройстве или в вебе) — сразу и для играющего голосового

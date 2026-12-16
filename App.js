@@ -34,10 +34,9 @@ import { disconnectPusher } from './src/services/pusher';
 import { useAppStatePermissions } from './src/hooks/useAppStatePermissions';
 import { requestCallPermissions } from './src/utils/requestCallPermissions';
 import { CallProvider } from './src/contexts/CallContext';
-import { AudioPlayerProvider } from './src/contexts/AudioPlayerContext';
 import { VoicePlayerOverlay } from './src/components/chat/VoicePlayerBar';
 import { resetVoicePlayer } from './src/services/voicePlayer';
-import { resetMediaSpeedsSync } from './src/services/mediaSpeeds';
+import { resetMediaSpeedsSync, useMediaSpeedsSync } from './src/services/mediaSpeeds';
 import { clearMessengerSettings } from './src/services/messengerSettings';
 import { CHAT_FOLDERS_STORAGE_KEY } from './src/services/chatFolders';
 import { useMessengerSync } from './src/hooks/useMessengerSync';
@@ -128,6 +127,8 @@ export default function App() {
   useAppStatePermissions();
   // Непрочитанные сообщения и открытие чата по уведомлению
   useMessengerSync(isLoggedIn);
+  // Скорости голосовых и видео — общие для устройств сотрудника
+  useMediaSpeedsSync(isLoggedIn);
 
   const clearSession = useCallback(async ({ notifyServer = false } = {}) => {
     // Голосовое прежнего сотрудника не звучит на экране входа; его неотправленная скорость не уходит от имени следующего,
@@ -239,41 +240,38 @@ export default function App() {
         <KeyboardProvider statusBarTranslucent navigationBarTranslucent>
         <ActionSheetProvider>
           <CallProvider isLoggedIn={isLoggedIn}>
-            {/* Один плеер голосовых и скорости медиа на всё приложение */}
-            <AudioPlayerProvider isLoggedIn={isLoggedIn}>
-              {/* На iPhone строка состояния видна (иначе содержимое заходит под «чёлку»), на Android — во весь экран */}
-              <StatusBar hidden={STATUS_BAR_HIDDEN} barStyle={theme.statusBar} />
-              <View style={[styles.appContainer, { backgroundColor: theme.background }]}>
-                {isLoggedIn ? (
-                  <NavigationContainer ref={navigationRef} theme={navigationTheme}>
-                    <Stack.Navigator screenOptions={screenOptions} screenLayout={screenLayout}>
-                      <Stack.Screen name="MainTabs">
-                        {() => <MainTabsNavigator initialRouteName={startRoute} onLogout={handleLogout} />}
-                      </Stack.Screen>
-                      <Stack.Screen name="Chat">
-                        {props => <ChatScreen {...props} onLogout={handleLogout} />}
-                      </Stack.Screen>
-                      <Stack.Screen name="ChatInfo" component={ChatInfoScreen} />
-                      <Stack.Screen name="ChatMedia" component={ChatMediaScreen} />
-                      <Stack.Screen name="ChatArchive" component={ChatArchiveScreen} />
-                      <Stack.Screen name="Task" component={TaskScreen} options={taskSheetOptions(theme)} />
-                      <Stack.Screen name="TaskForm" component={TaskFormScreen} />
-                      <Stack.Screen name="Turv" component={TurvScreen} />
-                      <Stack.Screen name="Report" component={ReportScreen} />
-                      <Stack.Screen name="Approvals" component={ApprovalsScreen} />
-                      <Stack.Screen name="ObjectHistory" component={ObjectHistoryScreen} />
-                    </Stack.Navigator>
-                  </NavigationContainer>
-                ) : (
-                  <LoginScreen onLoginSuccess={handleLoginSuccess} />
-                )}
-                {/* Полоска плеера голосовых поверх экранов без своей полоски */}
-                {isLoggedIn && <VoicePlayerOverlay />}
-                <AppToast topOffset={TOAST_TOP} />
-                {isLoggedIn && <GlobalCallModal />}
-                <IncomingShare isLoggedIn={isLoggedIn} />
-              </View>
-            </AudioPlayerProvider>
+            {/* На iPhone строка состояния видна (иначе содержимое заходит под «чёлку»), на Android — во весь экран */}
+            <StatusBar hidden={STATUS_BAR_HIDDEN} barStyle={theme.statusBar} />
+            <View style={[styles.appContainer, { backgroundColor: theme.background }]}>
+              {isLoggedIn ? (
+                <NavigationContainer ref={navigationRef} theme={navigationTheme}>
+                  <Stack.Navigator screenOptions={screenOptions} screenLayout={screenLayout}>
+                    <Stack.Screen name="MainTabs">
+                      {() => <MainTabsNavigator initialRouteName={startRoute} onLogout={handleLogout} />}
+                    </Stack.Screen>
+                    <Stack.Screen name="Chat">
+                      {props => <ChatScreen {...props} onLogout={handleLogout} />}
+                    </Stack.Screen>
+                    <Stack.Screen name="ChatInfo" component={ChatInfoScreen} />
+                    <Stack.Screen name="ChatMedia" component={ChatMediaScreen} />
+                    <Stack.Screen name="ChatArchive" component={ChatArchiveScreen} />
+                    <Stack.Screen name="Task" component={TaskScreen} options={taskSheetOptions(theme)} />
+                    <Stack.Screen name="TaskForm" component={TaskFormScreen} />
+                    <Stack.Screen name="Turv" component={TurvScreen} />
+                    <Stack.Screen name="Report" component={ReportScreen} />
+                    <Stack.Screen name="Approvals" component={ApprovalsScreen} />
+                    <Stack.Screen name="ObjectHistory" component={ObjectHistoryScreen} />
+                  </Stack.Navigator>
+                </NavigationContainer>
+              ) : (
+                <LoginScreen onLoginSuccess={handleLoginSuccess} />
+              )}
+              {/* Полоска плеера голосовых поверх экранов без своей полоски */}
+              {isLoggedIn && <VoicePlayerOverlay />}
+              <AppToast topOffset={TOAST_TOP} />
+              {isLoggedIn && <GlobalCallModal />}
+              <IncomingShare isLoggedIn={isLoggedIn} />
+            </View>
           </CallProvider>
         </ActionSheetProvider>
         </KeyboardProvider>

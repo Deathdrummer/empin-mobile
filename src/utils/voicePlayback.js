@@ -186,8 +186,8 @@ export const pendingSeekReady = (os, statusLoaded, playerLoaded) => (os === 'ios
  * их pause() через 0,1 с выключал бы сессию и уже начавшейся записи, и разговора. Выключение сессии во время
  * записи остановило бы и её. Android сессию так не держит
  */
-export const canReleaseAudioSession = ({ os, inCall, voicePlaying, externalPlaying, recording }) => os === 'ios'
-  && !inCall && !voicePlaying && !externalPlaying && !recording;
+export const canReleaseAudioSession = ({ os, inCall, voicePlaying, recording }) => os === 'ios'
+  && !inCall && !voicePlaying && !recording;
 
 /** Идёт ли запись у какого-нибудь из рекордеров голосовых (освобождённый рекордер бросает исключение — не идёт) */
 export const anyRecording = (recorders) => [...(recorders || [])].some((recorder) => {

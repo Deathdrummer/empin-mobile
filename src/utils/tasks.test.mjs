@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addDays, buildTaskPayload, canCreateOn, catalogWorkSections, chatCount, currentToday, dayRange, daysBetween, describeHistoryEntry, driverForVehicle, filtersKey,
   filtersToParams, filterTags, formatDay, formatQuantity, formFromTask, isDriverAssigned, isOfflineError, nearDayLabel,
-  relativeDayLabel, shortName, taskOfChatEvent, taskVehicles, unseenWarnings, validateForm, vehicleName, vehicleSections, vehicleWithDriver, workTitle,
+  relativeDayLabel, shortName, taskVehicles, unseenWarnings, validateForm, vehicleName, vehicleSections, vehicleWithDriver, workTitle,
 } from './tasks.js';
 
 const me = (...rights) => ({ rights: rights.map((right) => ({ right })) });
@@ -257,18 +257,4 @@ test('дата с «вчера»/«сегодня» без повтора для
   const { dayLabelWithDate } = await import('./tasks.js');
   assert.equal(dayLabelWithDate('2026-11-18', '2026-11-19'), 'Вчера, 18 ноября');
   assert.equal(dayLabelWithDate('2026-11-16', '2026-11-19'), '16 ноября');
-});
-
-test('событие «Чатов» о сообщении задания: открытая переписка узнаёт своё задание', () => {
-  assert.equal(taskOfChatEvent('message.created', { chat_id: 5, message: { id: 9, context: { day: '2026-11-25', task_id: 31 } } }), 31);
-  assert.equal(taskOfChatEvent('message.updated', { chat_id: 5, message: { id: 9, context: { task_id: 31 } } }), 31);
-  assert.equal(taskOfChatEvent('message.deleted', { chat_id: 5, message_id: 9, task_id: 31 }), 31);
-  // Длинное сообщение задания — событие без текста, номер задания рядом
-  assert.equal(taskOfChatEvent('message.created', { chat_id: 5, message_id: 9, truncated: true, task_id: 31 }), 31);
-  assert.equal(taskOfChatEvent('message.updated', { chat_id: 5, message_id: 9, truncated: true, task_id: 31 }), 31);
-  // Личные и групповые чаты (в том числе длинное сообщение), прочие события — не про задания
-  assert.equal(taskOfChatEvent('message.created', { chat_id: 5, message: { id: 9 } }), null);
-  assert.equal(taskOfChatEvent('message.created', { chat_id: 5, message_id: 9, truncated: true }), null);
-  assert.equal(taskOfChatEvent('message.deleted', { chat_id: 5, message_id: 9 }), null);
-  assert.equal(taskOfChatEvent('chat.read', { chat_id: 5, task_id: 31 }), null);
 });

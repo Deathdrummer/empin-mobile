@@ -2,7 +2,7 @@ import React, { createContext, useContext, useRef, useState, useCallback } from 
 
 /**
  * Контекст для доступа к FlatList главного экрана
- * Позволяет интерактивным элементам (Slider, MediaCollage) блокировать горизонтальный свайп
+ * Позволяет интерактивным элементам блокировать горизонтальный свайп
  */
 const SwipeControlContext = createContext(null);
 
