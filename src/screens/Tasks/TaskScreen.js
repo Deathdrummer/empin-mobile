@@ -24,9 +24,11 @@ import { InfoRow } from './InfoRow';
 import { ConfirmRow, ShiftRow, VehicleRows } from './AttendanceBlock';
 import { TaskReportSection } from '../Reports/TaskReportSection';
 import { ObjectChatPreview } from './ObjectChatPreview';
+import { ObjectMap } from './ObjectMap';
+import { objectLocation } from '../../utils/objectMap';
 
 /**
- * Карточка задания (п. 6.4; правки заказчика 14.12.2026) — шторка, закрывается свайпом вниз: объект, день, начальник
+ * Карточка задания (п. 6.4; правки заказчика 14.12.2026) — шторка, закрывается свайпом вниз: объект и его карта, день, начальник
  * участка, смена бригады с людьми или ответственный, машины с водителями и подтверждением выхода, содержание с видами
  * работ, отчёт и шкалы, последние сообщения чата объекта, участники (право 7), история
  */
@@ -225,6 +227,7 @@ export default function TaskScreen({ navigation, route }) {
   const { object, executor, creator } = task;
   const works = task.works || [];
   const dayLabel = nearDayLabel(task.date, today);
+  const location = objectLocation(object);
 
   return (
     <>
@@ -255,6 +258,9 @@ export default function TaskScreen({ navigation, route }) {
           </View>
           {object?.titul ? <Text style={s.heroSub}>{object.titul}</Text> : null}
         </View>
+
+        {/* Координаты объекта в ERP есть — карта и «Построить маршрут» (задача 21) */}
+        {location ? <ObjectMap key={`${location.lat},${location.lon}`} theme={theme} me={me} objectId={object.id} location={location} /> : null}
 
         <View style={s.day}>
           <Text style={s.date}>{`${formatDayShort(task.date, today)}, ${formatDay(task.date, today).weekDay}`}</Text>

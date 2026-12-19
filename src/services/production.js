@@ -37,6 +37,7 @@ export const productionAPI = {
   revokeInvite: async (id, staffId) => (await api.delete(`/production/tasks/${id}/invites/${staffId}`, WRITE)).data,
   objects: async (params) => (await api.get('/production/objects', { ...READ, params })).data,
   plan: async (objectId) => (await api.get(`/production/objects/${objectId}/plan`, READ)).data,
+  route: async (objectId, timeout) => (await api.get(`/production/objects/${objectId}/route`, { timeout })).data,
   executors: async () => (await api.get('/production/executors', READ)).data,
   vehicles: async () => (await api.get('/production/vehicles', READ)).data,
   notifications: async () => (await api.get('/production/notifications', READ)).data,

@@ -30,6 +30,7 @@
         "NSPhotoLibraryUsageDescription": "Разрешите доступ к галерее, чтобы отправлять фото и видео в чаты и комментарии и выбрать фото профиля",
         "NSMicrophoneUsageDescription": "Разрешите доступ к микрофону для звонков, голосовых сообщений, записи видео с камеры и голосового ввода текста",
         "NSSpeechRecognitionUsageDescription": "Разрешите доступ к распознаванию речи для голосового ввода текста",
+        "NSLocationWhenInUseUsageDescription": "Разрешите доступ к геопозиции, чтобы видеть себя на карте объекта",
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": [
           "audio",
@@ -79,7 +80,9 @@
         "FOREGROUND_SERVICE_PHONE_CALL",
         "WAKE_LOCK",
         "VIBRATE",
-        "SYSTEM_ALERT_WINDOW"
+        "SYSTEM_ALERT_WINDOW",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
       ]
     },
     "web": {
@@ -147,7 +150,15 @@
           "motionPermission": "Датчик движения используется для обновления табеля при встряхивании телефона"
         }
       ],
-      "react-native-bottom-tabs"
+      "react-native-bottom-tabs",
+      "@maplibre/maplibre-react-native",
+      [
+        "react-native-yamap-plus",
+        {
+          "android_useYandexMapKitLite": true,
+          "ios_useYandexMapKitLite": true
+        }
+      ]
     ],
     "extra": {
       "eas": {
