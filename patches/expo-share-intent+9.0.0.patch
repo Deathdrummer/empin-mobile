@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-share-intent/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt b/node_modules/expo-share-intent/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
-index 0153c89..8cf9c77 100644
+index ff5b100..d3e3530 100644
 --- a/node_modules/expo-share-intent/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
 +++ b/node_modules/expo-share-intent/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
 @@ -122,7 +122,7 @@ class ExpoShareIntentModule : Module() {
@@ -52,10 +52,10 @@ index db573ec..641df39 100644
              ExpoShareIntentSingleton.isPending = true
          }
 diff --git a/node_modules/expo-share-intent/plugin/build/ios/ShareExtensionViewController.swift b/node_modules/expo-share-intent/plugin/build/ios/ShareExtensionViewController.swift
-index 0911a9e..7c799ad 100644
+index f1f4b72..0b68839 100644
 --- a/node_modules/expo-share-intent/plugin/build/ios/ShareExtensionViewController.swift
 +++ b/node_modules/expo-share-intent/plugin/build/ios/ShareExtensionViewController.swift
-@@ -26,6 +26,13 @@ class ShareViewController: UIViewController {
+@@ -27,6 +27,13 @@ class ShareViewController: UIViewController {
    let pdfContentType: String = UTType.pdf.identifier
    let vcardContentType: String = "public.vcard"
  
@@ -68,8 +68,8 @@ index 0911a9e..7c799ad 100644
 +
    override func viewDidLoad() {
      super.viewDidLoad()
-   }
-@@ -103,7 +110,7 @@ class ShareViewController: UIViewController {
+     if hideView {
+@@ -115,7 +122,7 @@ class ShareViewController: UIViewController {
  
            self.sharedText.append(item)
            // If this is the last item, save sharedText in userDefaults and redirect to host app
@@ -78,7 +78,7 @@ index 0911a9e..7c799ad 100644
              let userDefaults = UserDefaults(suiteName: self.hostAppGroupIdentifier)
              userDefaults?.set(self.sharedText, forKey: self.sharedKey)
              userDefaults?.synchronize()
-@@ -126,7 +133,7 @@ class ShareViewController: UIViewController {
+@@ -138,7 +145,7 @@ class ShareViewController: UIViewController {
  
            self.sharedWebUrl.append(WebUrl(url: item.absoluteString, meta: ""))
            // If this is the last item, save sharedText in userDefaults and redirect to host app
@@ -87,7 +87,7 @@ index 0911a9e..7c799ad 100644
              let userDefaults = UserDefaults(suiteName: self.hostAppGroupIdentifier)
              userDefaults?.set(self.toData(data: self.sharedWebUrl), forKey: self.sharedKey)
              userDefaults?.synchronize()
-@@ -161,7 +168,7 @@ class ShareViewController: UIViewController {
+@@ -173,7 +180,7 @@ class ShareViewController: UIViewController {
              self.sharedWebUrl.append(
                WebUrl(url: results["baseURI"] as! String, meta: results["meta"] as! String))
              // If this is the last item, save sharedText in userDefaults and redirect to host app
@@ -96,7 +96,7 @@ index 0911a9e..7c799ad 100644
                let userDefaults = UserDefaults(suiteName: self.hostAppGroupIdentifier)
                userDefaults?.set(self.toData(data: self.sharedWebUrl), forKey: self.sharedKey)
                userDefaults?.synchronize()
-@@ -300,7 +307,7 @@ class ShareViewController: UIViewController {
+@@ -312,7 +319,7 @@ class ShareViewController: UIViewController {
            }
  
            // If this is the last item, save imagesData in userDefaults and redirect to host app
@@ -105,7 +105,7 @@ index 0911a9e..7c799ad 100644
              let userDefaults = UserDefaults(suiteName: self.hostAppGroupIdentifier)
              userDefaults?.set(self.toData(data: self.sharedMedia), forKey: self.sharedKey)
              userDefaults?.synchronize()
-@@ -385,7 +392,7 @@ class ShareViewController: UIViewController {
+@@ -397,7 +404,7 @@ class ShareViewController: UIViewController {
            }
  
            // If this is the last item, save imagesData in userDefaults and redirect to host app
@@ -114,7 +114,7 @@ index 0911a9e..7c799ad 100644
              let userDefaults = UserDefaults(suiteName: self.hostAppGroupIdentifier)
              userDefaults?.set(self.toData(data: self.sharedMedia), forKey: self.sharedKey)
              userDefaults?.synchronize()
-@@ -453,7 +460,7 @@ class ShareViewController: UIViewController {
+@@ -465,7 +472,7 @@ class ShareViewController: UIViewController {
            type: .file))
      }
  

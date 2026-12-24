@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { View, ActivityIndicator, StyleSheet, StatusBar, Platform } from 'react-native';
 import * as NavigationBar from 'expo-navigation-bar';
 import * as SystemUI from 'expo-system-ui';
+import * as SplashScreen from 'expo-splash-screen';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActionSheetProvider } from '@expo/react-native-action-sheet';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -67,8 +68,11 @@ const taskSheetOptions = (theme) => ({
   contentStyle: { backgroundColor: theme.sheet },
 });
 
-const screenOptions = ({ navigation, route }) => ({
+// iPhone: строкой состояния над экранами навигации управляют сами экраны (react-native-screens), а не StatusBar.
+// Без своего стиля они берут тему телефона, а не приложения — при тёмной теме приложения значки сливались с фоном
+const screenOptions = (statusBarStyle) => ({ navigation, route }) => ({
   headerShown: false,
+  ...(Platform.OS === 'ios' ? { statusBarStyle } : null),
   // Над шторкой — на весь экран, а не карточкой поверх карточки
   ...(overTaskSheet(navigation.getState().routes, route.key) ? { presentation: 'fullScreenModal' } : null),
 });
@@ -99,6 +103,9 @@ const screenLayout = ({ children, navigation, route }) => {
 // прочитан до первого 401 нового сервера, который его стирает. Запуск этого не ждёт
 clearLegacySession({ storage: AsyncStorage, apiBase: API_BASE_URL, getVoipToken: () => EmpinVoip?.getVoipTokenAsync(), fetch });
 
+// Заставка остаётся, пока читаются вход, тема и настройки: иначе после неё мелькает экран загрузки
+SplashScreen.preventAutoHideAsync().catch(() => {});
+
 export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -122,6 +129,11 @@ export default function App() {
       },
     };
   }, [theme]);
+
+  const stackScreenOptions = useMemo(
+    () => screenOptions(theme.statusBar === 'light-content' ? 'light' : 'dark'),
+    [theme.statusBar],
+  );
 
   // Автоматическое обновление прав при возврате в приложение
   useAppStatePermissions();
@@ -213,6 +225,11 @@ export default function App() {
     }
   };
 
+  // Первый экран (вход или приложение) размечен — заставку можно убрать
+  const hideSplash = useCallback(() => {
+    SplashScreen.hide();
+  }, []);
+
   const handleLoginSuccess = () => {
     setIsLoggedIn(true);
   };
@@ -243,10 +260,10 @@ export default function App() {
           <CallProvider isLoggedIn={isLoggedIn}>
             {/* На iPhone строка состояния видна (иначе содержимое заходит под «чёлку»), на Android — во весь экран */}
             <StatusBar hidden={STATUS_BAR_HIDDEN} barStyle={theme.statusBar} />
-            <View style={[styles.appContainer, { backgroundColor: theme.background }]}>
+            <View style={[styles.appContainer, { backgroundColor: theme.background }]} onLayout={hideSplash}>
               {isLoggedIn ? (
                 <NavigationContainer ref={navigationRef} theme={navigationTheme}>
-                  <Stack.Navigator screenOptions={screenOptions} screenLayout={screenLayout}>
+                  <Stack.Navigator screenOptions={stackScreenOptions} screenLayout={screenLayout}>
                     <Stack.Screen name="MainTabs">
                       {() => <MainTabsNavigator initialRouteName={startRoute} onLogout={handleLogout} />}
                     </Stack.Screen>

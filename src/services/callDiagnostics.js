@@ -31,7 +31,7 @@ export const shareCallDiagnostics = async () => {
     version: Constants.expoConfig?.version, build: Constants.nativeBuildVersion,
     causes: CALL_CAUSES, events: readCallDiagnostics(raw, MAX_EVENTS) };
   const file = new File(Paths.cache, 'empin-call-diagnostics.json');
-  file.write(JSON.stringify(report, null, 2));
+  await file.write(JSON.stringify(report, null, 2));
   if (!(await Sharing.isAvailableAsync())) throw new Error('Обмен файлами недоступен на устройстве');
   await Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: 'Диагностика звонков', UTI: 'public.json' });
 };

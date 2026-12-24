@@ -1,0 +1,11 @@
+diff --git a/node_modules/react-native-agora/ios/AgoraRtcSurfaceViewManager.mm b/node_modules/react-native-agora/ios/AgoraRtcSurfaceViewManager.mm
+index c8faf82..7a4c35a 100644
+--- a/node_modules/react-native-agora/ios/AgoraRtcSurfaceViewManager.mm
++++ b/node_modules/react-native-agora/ios/AgoraRtcSurfaceViewManager.mm
+@@ -1,5 +1,5 @@
+ #import "AgoraRtcNg.h"
+-#import "RCTBridge.h"
++#import <React/RCTBridge.h>
+ #import <AgoraRtcWrapper/iris_engine_base.h>
+ #import <React/RCTUIManager.h>
+ #import <React/RCTViewManager.h>

@@ -8,23 +8,9 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#FFFFFF"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "ru.deathdrumer.empinmobile",
-      "splash": {
-        "image": "./assets/splash.png",
-        "resizeMode": "contain",
-        "backgroundColor": "#FFFFFF",
-        "dark": {
-          "backgroundColor": "#0D0D10"
-        }
-      },
       "infoPlist": {
         "NSCameraUsageDescription": "Разрешите доступ к камере, чтобы снимать фото и видео для чатов, комментариев и фото профиля",
         "NSPhotoLibraryUsageDescription": "Разрешите доступ к галерее, чтобы отправлять фото и видео в чаты и комментарии и выбрать фото профиля",
@@ -53,16 +39,6 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#160204"
-      },
-      "edgeToEdgeEnabled": true,
-      "splash": {
-        "image": "./assets/splash.png",
-        "resizeMode": "contain",
-        "backgroundColor": "#FFFFFF",
-        "dark": {
-          "image": "./assets/splash.png",
-          "backgroundColor": "#0D0D10"
-        }
       },
       "package": "ru.deathdrumer.empinmobile",
       "versionCode": 11,
@@ -106,7 +82,7 @@
           "android": {
             "minSdkVersion": 26,
             "enableMinifyInReleaseBuilds": true,
-            "extraProguardRules": "# expo-notifications and expo-task-manager find these classes by name (saved task consumer, AppLoader in the manifest); their own keep rules are not applied\n-keep class expo.modules.notifications.** { *; }\n-keep class expo.modules.taskManager.** { *; }\n-keep class expo.modules.adapters.react.apploader.RNHeadlessAppLoader { *; }\n# Created or read by reflection: icon badges (ShortcutBadger), photo crop screen colours (expo-image-picker), MapLibre map detach guard\n-keep class me.leolin.shortcutbadger.impl.** { <init>(); }\n-keepclassmembers class com.canhub.cropper.CropImageActivity { com.canhub.cropper.CropImageOptions cropImageOptions; void setCustomizations(); }\n-keepclassmembers class org.maplibre.android.maps.renderer.surfaceview.MapLibreSurfaceView { *** renderThread; *** detachedListener; }\n# Agora refers to the old desugar runtime, which the app does not include\n-dontwarn com.google.devtools.build.android.desugar.runtime.ThrowableExtension"
+            "extraProguardRules": "# Created or read by reflection: icon badges (ShortcutBadger), MapLibre map detach guard\n-keep class me.leolin.shortcutbadger.impl.** { <init>(); }\n-keepclassmembers class org.maplibre.android.maps.renderer.surfaceview.MapLibreSurfaceView { *** renderThread; *** detachedListener; }"
           },
           "ios": {
             "useFrameworks": "static"
@@ -137,6 +113,22 @@
           },
           "androidIntentFilters": ["text/*", "image/*", "video/*", "*/*"],
           "androidMultiIntentFilters": ["image/*", "video/*", "*/*"]
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "contain",
+          "imageWidth": 200,
+          "backgroundColor": "#FFFFFF",
+          "dark": {
+            "image": "./assets/splash.png",
+            "backgroundColor": "#0D0D10"
+          },
+          "ios": {
+            "enableFullScreenImage_legacy": true
+          }
         }
       ],
       "expo-asset",

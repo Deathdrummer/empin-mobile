@@ -14,7 +14,7 @@
     "production": {
       "autoIncrement": true,
       "ios": {
-        "image": "sdk-54",
+        "image": "sdk-58",
         "credentialsSource": "local",
         "env": {
           "IOS_WITHOUT_FIREBASE": "true"

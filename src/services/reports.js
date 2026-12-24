@@ -336,7 +336,7 @@ export const queuePhoto = async ({ staffId, taskId, date, asset, owner = account
   if (owner !== account) return null;
   const uuid = newUuid();
   const target = new File(photoDir(), `${uuid}.jpg`);
-  new File(asset.uri).copy(target);
+  await new File(asset.uri).copy(target);
   const item = { uuid, kind: 'photo', staffId, taskId, date, file: { uri: target.uri, name: `${uuid}.jpg`, mimeType: asset.mimeType || 'image/jpeg', width: asset.width, height: asset.height } };
   queue = [...queue, item];
   persist();

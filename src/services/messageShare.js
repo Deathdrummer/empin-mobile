@@ -34,7 +34,7 @@ const downloadMedia = async (media) => {
     const cached = item.type === 'image' ? await cachedFileUri(item.uri) : item.uri;
     if (cached.startsWith('file:')) {
       try {
-        new File(cached).copy(target);
+        await new File(cached).copy(target);
         return { ...item, localUri: target.uri };
       } catch {
         // Не скопировалось — скачаем

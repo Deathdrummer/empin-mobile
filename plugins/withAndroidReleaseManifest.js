@@ -9,7 +9,6 @@ const WRITE_EXTERNAL_STORAGE = 'android.permission.WRITE_EXTERNAL_STORAGE';
 const MEDIA_PLAYBACK_PERMISSION = 'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK';
 const MEDIA_PROJECTION_PERMISSION = 'android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION';
 const EXPO_AUDIO_CONTROLS_SERVICE = 'expo.modules.audio.service.AudioControlsService';
-const EXPO_AUDIO_RECORDING_SERVICE = 'expo.modules.audio.service.AudioRecordingService';
 const PREVIEW_ACTIVITY = 'androidx.compose.ui.tooling.PreviewActivity';
 const AGORA_SCREEN_CAPTURE_ACTIVITY = 'io.agora.rtc2.extensions.MediaProjectionMgr$LocalScreenCaptureAssistantActivity';
 const AGORA_SCREEN_SHARING_SERVICE = 'io.agora.rtc2.extensions.MediaProjectionMgr$LocalScreenSharingService';
@@ -101,9 +100,6 @@ module.exports = (config) => {
 
     if (application) {
       removeApplicationComponent(application, 'service', EXPO_AUDIO_CONTROLS_SERVICE);
-      // Voice messages are recorded with the app open (allowsBackgroundRecording is never set), so the
-      // microphone foreground service is unused; Google Play flags it for Android 15 BOOT_COMPLETED limits.
-      removeApplicationComponent(application, 'service', EXPO_AUDIO_RECORDING_SERVICE);
       removePreviewActivity(application);
       removeAgoraScreenSharing(application);
     }
