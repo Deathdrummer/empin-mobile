@@ -84,8 +84,8 @@ export const LibreObjectMap = forwardRef(({ style, location, pin, full, insets, 
   );
 });
 
-// Отступ логотипа MapKit: на Android — в пикселях, на iOS — в точках
-const logoUnits = (dp) => (Platform.OS === 'android' ? PixelRatio.getPixelSizeForLayoutSize(dp) : dp);
+// Отступ логотипа MapKit — в пикселях экрана (Android и iOS)
+const logoUnits = (dp) => PixelRatio.getPixelSizeForLayoutSize(dp);
 
 /** Карта Яндекса; module — react-native-yamap-plus после YamapInstance.init. Логотип Яндекса не двигается (условия, п. 4.1.3.1) */
 export const YandexObjectMap = forwardRef(({ module, location, pin, full, insets, dark, me, onPress }, ref) => {

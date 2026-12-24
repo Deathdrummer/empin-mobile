@@ -1,0 +1,33 @@
+diff --git a/node_modules/react-native-yamap-plus/ios/View/MarkerView.mm b/node_modules/react-native-yamap-plus/ios/View/MarkerView.mm
+index 0d3b5ac..c2dde4f 100644
+--- a/node_modules/react-native-yamap-plus/ios/View/MarkerView.mm
++++ b/node_modules/react-native-yamap-plus/ios/View/MarkerView.mm
+@@ -223,11 +223,28 @@ - (void)setClusterMapObject:(YMKPlacemarkMapObject *)_mapObject {
+     [self updateClusterMarker];
+ }
+ 
++// Фон, рамку и тень React Native добавляет подслоями поверх детей и опускает их отрицательным zPosition.
++// Снимок MapKit (renderInContext:) zPosition не учитывает, и фон закрывает содержимое значка (иконку) —
++// переносим такие подслои в начало списка
++static void moveBackgroundLayersDown(CALayer *layer) {
++    NSArray<CALayer *> *below = [[layer.sublayers filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"zPosition < 0"]]
++        sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(CALayer *a, CALayer *b) {
++            return [@(a.zPosition) compare:@(b.zPosition)];
++        }];
++    [below enumerateObjectsUsingBlock:^(CALayer *sublayer, NSUInteger index, BOOL *stop) {
++        [layer insertSublayer:sublayer atIndex:(unsigned)index];
++    }];
++    for (CALayer *sublayer in layer.sublayers) {
++        moveBackgroundLayersDown(sublayer);
++    }
++}
++
+ - (void)setChildView {
+     if ([_reactSubviews count] > 0) {
+         UIView *_childView = [_reactSubviews objectAtIndex:0];
+         if (_childView != nil) {
+             [_childView setOpaque:false];
++            moveBackgroundLayersDown(_childView.layer);
+             _markerViewProvider = [[YRTViewProvider alloc] initWithUIView:_childView];
+             [self updateMarker];
+         }
