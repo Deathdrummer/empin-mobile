@@ -104,7 +104,9 @@
         "expo-build-properties",
         {
           "android": {
-            "minSdkVersion": 26
+            "minSdkVersion": 26,
+            "enableMinifyInReleaseBuilds": true,
+            "extraProguardRules": "# expo-notifications and expo-task-manager find these classes by name (saved task consumer, AppLoader in the manifest); their own keep rules are not applied\n-keep class expo.modules.notifications.** { *; }\n-keep class expo.modules.taskManager.** { *; }\n-keep class expo.modules.adapters.react.apploader.RNHeadlessAppLoader { *; }\n# Created or read by reflection: icon badges (ShortcutBadger), photo crop screen colours (expo-image-picker), MapLibre map detach guard\n-keep class me.leolin.shortcutbadger.impl.** { <init>(); }\n-keepclassmembers class com.canhub.cropper.CropImageActivity { com.canhub.cropper.CropImageOptions cropImageOptions; void setCustomizations(); }\n-keepclassmembers class org.maplibre.android.maps.renderer.surfaceview.MapLibreSurfaceView { *** renderThread; *** detachedListener; }\n# Agora refers to the old desugar runtime, which the app does not include\n-dontwarn com.google.devtools.build.android.desugar.runtime.ThrowableExtension"
           },
           "ios": {
             "useFrameworks": "static"
